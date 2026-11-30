@@ -1097,3 +1097,30 @@ stripped). The arms do not move in it; the voice has no way to them.
   very well. Redraws measured about 32 fps during blinks and mood blends.
 - Found on the Jetson: the soma_driver container ran with
   `allow_real:=true` (gate 1 open), not changed here.
+
+## 2026-11-30, v0.3 code from the Gemini branch, the rest parked (nothing moved)
+
+- Andres worked with Gemini on a branch, `v0.3-kinematics`, while Claude
+  was out of tokens: ten commits, about 3000 lines, from v0.3 to v0.5.
+  Reviewed in full. Kept for v0.3: planar kinematics moved into
+  `soma_driver` (the reach table of `scripts/workspace_map.py` is
+  identical before and after), the `soma_touch_test` bench tool (never
+  arms, needs every joint at 0, one point per ENTER, always unwinds home,
+  every transition checked at 50 Hz), the pixel-to-deck homography, and
+  gating silence while awake in the voice relay (untested live).
+- Corrected on the way in, so nothing false lands on main: the lateral
+  tolerance to a lane drops from 25 to 5 mm (a planar arm misses by the
+  offset, and v0.3 accepts 5 mm); the torque model's comment claimed a
+  calibration it does not have (9.6 kg.cm for a straight horizontal arm,
+  against 11.4 from the URDF masses, about 16 % low), now said and the
+  limit called provisional; the homography test on the October marks was
+  called a validation, but four points always fit exactly, and its deck
+  coordinates are assumed (the near marks sat at x = -29 mm, not 0, and
+  measured about 186 mm apart against 162).
+- Parked, untouched, on branch `advance/v0.4-v0.5`: `tending.py` and
+  `er2_supervisor.py`. Ahead of the ladder, and built on numbers nobody
+  measured: a grasp that closes to 0.15 and would leave the gripper
+  servo pushing against the part (rule 3), right lane pockets that do not
+  fit the deck drawing at deck 0, API prices without a source.
+- Next, Andres's piece: fit the torque model (or use the URDF masses)
+  before any pose near the limit; then the touch test on the bench.
