@@ -1145,4 +1145,8 @@ stripped). The arms do not move in it; the voice has no way to them.
 - Found on the way: the xacro's `<inertial>` blocks carry no origin, so
   every link's mass sits on its joint axis in the URDF. Harmless for the
   driver (nothing simulates dynamics on the ladder), noted for later.
-- Suite: 813 passed, 12 skipped.
+- The mock rehearsal of `soma_touch_test` (gate 1 closed, disarmed) found
+  that a second Ctrl-C stopped the walk home half way while the tool still
+  printed "arm returned home". Now it says the arm is NOT home and how to
+  bring it back; test added.
+- Suite: 814 passed, 12 skipped.

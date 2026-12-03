@@ -205,17 +205,28 @@ def _parse_measurement(text: str) -> tuple[float, float] | str | None:
     return x_mm, z_mm
 
 
+class UnwindInterrupted(KeyboardInterrupt):
+    """A second interrupt stopped the walk home: the arm is NOT at home."""
+
+
 def _unwind_home(home: dict[str, float], walked: list[dict[str, float]],
                  publish, sleep, out, dwell_override: float | None) -> None:
     if len(walked) <= 1:
         return
     current = walked[-1]
-    for pose in reversed(walked[:-1]):
-        wait = dwell_override if dwell_override is not None else max(
-            1.0, settle_time_s(pose, current) + 0.3)
-        publish(pose)
-        sleep(wait)
-        current = pose
+    try:
+        for pose in reversed(walked[:-1]):
+            wait = dwell_override if dwell_override is not None else max(
+                1.0, settle_time_s(pose, current) + 0.3)
+            publish(pose)
+            sleep(wait)
+            current = pose
+    except (EOFError, KeyboardInterrupt):
+        # A second Ctrl-C is the operator saying stop: honour it, and never
+        # report home when the arm is not there (2026-12-03, mock rehearsal).
+        out('\nunwind interrupted: the arm is NOT home, the driver holds the '
+            'last pose sent. Bring it home with soma_primitives home.')
+        raise UnwindInterrupted from None
     out('arm back at home.')
 
 

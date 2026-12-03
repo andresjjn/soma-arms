@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from soma_driver.kinematics import load_dimensions  # noqa: E402
 from soma_driver.touch_test import (  # noqa: E402
     DEFAULT_POINTS_MM,
+    UnwindInterrupted,
     arm_home,
     parse_cli,
     parse_points,
@@ -104,6 +105,36 @@ def test_run_trials_unwinds_home_on_abort_and_interrupt_during_publish(dims):
                    lambda _: '', lambda _: None, dwell=0.1)
     assert len(published2) == 2
     assert published2[-1] == arm_home('left')
+
+
+def test_a_second_interrupt_stops_the_unwind_and_never_claims_home(dims):
+    # 2026-12-03, mock rehearsal: Ctrl-C, then Ctrl-C again while the arm
+    # walked home. The walk stopped half way and the tool still said
+    # 'arm returned home'. On the metal that is a lie about where the arm is.
+    trials = plan_trials('left', [(-30.0, 30.0), (0.0, 30.0)], dims=dims)
+    published, said = [], []
+    answers = iter(['', 's', ''])
+
+    def ask(_):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise KeyboardInterrupt
+
+    sleeps = []
+
+    def sleep(_):
+        sleeps.append(1)
+        if len(sleeps) == 3:  # the first sleep of the walk home
+            raise KeyboardInterrupt
+
+    with pytest.raises(UnwindInterrupted):
+        run_trials(trials, 'left', published.append, sleep, ask,
+                   said.append, dwell=0.1)
+    assert published[-1] != arm_home('left')
+    text = ' '.join(said)
+    assert 'NOT home' in text
+    assert 'arm back at home' not in text
 
 
 def test_write_csv_and_summarize(tmp_path, dims):

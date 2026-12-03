@@ -20,7 +20,8 @@ from sensor_msgs.msg import JointState
 
 from .player import fresh_input
 from .sign_check import not_at_zero
-from .touch_test import arm_home, parse_cli, plan_trials, run_trials, summarize, write_csv
+from .touch_test import (UnwindInterrupted, arm_home, parse_cli, plan_trials, run_trials,
+                         summarize, write_csv)
 
 READY_TIMEOUT_S = 5.0
 
@@ -89,6 +90,9 @@ def main() -> None:
         results = run_trials(
             trials, options.arm, node.publish_pose, time.sleep,
             fresh_input, print, dwell=options.dwell)
+    except UnwindInterrupted:
+        print('\ninterrupted twice: the arm is NOT home.')
+        sys.exit(130)
     except KeyboardInterrupt:
         if walking:
             print('\ninterrupted: arm returned home.')
