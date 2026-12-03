@@ -27,7 +27,10 @@ esac
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 if docker inspect soma_driver >/dev/null 2>&1; then
-  last="$(docker logs soma_driver 2>&1 | grep 'SOMA: ' | tail -n 1 || true)"
+  # The boot line counts too: docker keeps the logs of earlier runs, so after
+  # a reboot the last 'SOMA: ARMED' can belong to a node that no longer
+  # exists, and the new one booted DISARMED (2026-12-03).
+  last="$(docker logs soma_driver 2>&1 | grep -E 'SOMA: |SOMA driver up' | tail -n 1 || true)"
   if [[ "$last" == *"SOMA: ARMED"* || "$last" == *"SOMA: already ARMED"* ]]; then
     echo "REFUSED: the driver is ARMED. Disarm first (/soma/arm false), then rerun." >&2
     exit 3
