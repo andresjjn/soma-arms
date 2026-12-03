@@ -41,12 +41,17 @@ VERIFIED = {
 
 # Safety invariants grounded in bench measurements:
 # - ARM_MASS_KG: 0.7 kg estimate (docs/plan.md), spread uniformly along the
-#   links from the shoulder out. NOT calibrated: a straight horizontal arm
-#   gives 9.6 kg.cm here, while primitives.py's estimate from the URDF masses
-#   is 11.4 for the same pose, so this model reads about 16 % low. Until it is
-#   fitted (or replaced by the URDF masses), the limit below is provisional
-#   and roughly 11 kg.cm by the URDF estimate. The v0.3 touch points ask
-#   0.5 to 2.1 kg.cm, far from either number.
+#   links from the shoulder out. NOT calibrated: nobody has weighed an arm,
+#   and the URDF's per-link masses (0.71 kg from the disc out) are estimates
+#   too. Compared pose by pose against those URDF masses at their link
+#   centers (2026-12-03, 296k poses of the left arm), this model reads HIGH
+#   when the arm is stretched (13.0 against 10.9 kg.cm fully extended) and
+#   at most 0.66 kg.cm low when bent, only at low torque where the gripper
+#   carries the lever. Near the limit it is the stricter of the two: it
+#   never passes a pose the URDF estimate rejects (test_kinematics locks
+#   that). It stays until an arm is weighed. (The 2026-11-30 note that it
+#   read 16 % low compared two different poses and was wrong.) The v0.3
+#   touch points ask 0.5 to 2.1 kg.cm by either model.
 # - MAX_BASE_TORQUE_KGCM: 9.5 kg.cm on THIS model (see above), meant as
 #   margin under the MG996R's ~10 kg.cm.
 # - MIN_CLEARANCE_Z_M: 5 mm above the base plate surface.

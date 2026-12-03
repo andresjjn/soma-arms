@@ -1124,3 +1124,25 @@ stripped). The arms do not move in it; the voice has no way to them.
   fit the deck drawing at deck 0, API prices without a source.
 - Next, Andres's piece: fit the torque model (or use the URDF masses)
   before any pose near the limit; then the touch test on the bench.
+
+## 2026-12-03, the torque model checked against the URDF masses (nothing moved)
+
+- The 2026-11-30 entry said the uniform 0.7 kg torque model reads about
+  16 % low (9.6 against 11.4 kg.cm for a straight horizontal arm). Wrong:
+  the 9.6 is a pose with the clavicle pointing back, the 11.4 another
+  pose from another model. Pose by pose against the URDF's per-link
+  masses at their link centers, the uniform model reads HIGH when the arm
+  is stretched (13.0 against 10.9 kg.cm fully extended) and at most
+  0.66 kg.cm low when bent, only near 3 kg.cm, where the gripper (a third
+  of the mass) carries the lever.
+- Over 296k poses of the left arm, swapping in the URDF masses would pass
+  28,685 poses the current model rejects and reject none it passes. Those
+  masses were never weighed, so the swap would loosen a safety limit on
+  an estimate. Kept the uniform model; a new test fails if the model ever
+  passes a pose the URDF estimate rejects (checked: dropping the mass to
+  0.5 kg fails it). The real calibration is weighing an arm when one is
+  off the rig.
+- Found on the way: the xacro's `<inertial>` blocks carry no origin, so
+  every link's mass sits on its joint axis in the URDF. Harmless for the
+  driver (nothing simulates dynamics on the ladder), noted for later.
+- Suite: 813 passed, 12 skipped.

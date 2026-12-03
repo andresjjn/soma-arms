@@ -1,5 +1,7 @@
 """Tests for soma_driver.kinematics, safety invariants, and mock round-trip."""
+import itertools
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from soma_driver.kinematics import (  # noqa: E402
     fk,
     ik,
     lane_y,
+    limits,
     load_dimensions,
     pose_safety_fault,
     solve_pose,
@@ -86,6 +89,67 @@ def test_pose_safety_catches_torque_overload_plate_collision_and_body_curl(dims)
     # 4. Non-finite and out-of-limit angles are refused.
     assert pose_safety_fault((float('nan'), 0.0, 0.0, 0.0), 'left', dims) is not None
     assert pose_safety_fault((-10.0, 0.0, 0.0, 0.0), 'left', dims) is not None
+
+
+def _urdf_mass_torque_kgcm(q, dims):
+    """Reference: the URDF's per-link masses at their link centers.
+
+    The xacro's <inertial> blocks carry no origin, so this places each mass
+    where its visual box sits: clavicle, upper arm and forearm at their
+    midpoints; wrist, gripper base and the two fingers along the tool.
+    Every lever counted as positive, the same conservative choice as
+    estimate_base_torque_kgcm.
+    """
+    pts, _ = fk(q, dims)
+    d, s, e, w, t = pts
+    tool = math.dist(w, t)
+
+    def at(a, b, frac):
+        return a[0] + (b[0] - a[0]) * frac
+
+    wl, gh, fl = dims['wrist_len'], dims['gripper_base_h'], dims['finger_len']
+    masses = [
+        (0.10, at(d, s, 0.5)),
+        (0.18, at(s, e, 0.5)),
+        (0.16, at(e, w, 0.5)),
+        (0.09, at(w, t, (wl / 2) / tool)),
+        (0.12, at(w, t, (wl + gh / 2) / tool)),
+        (0.06, at(w, t, (wl + gh + fl / 2) / tool)),
+    ]
+    return 100.0 * sum(m * abs(x - d[0]) for m, x in masses)
+
+
+def test_reference_masses_match_the_xacro():
+    xacro = (Path(__file__).resolve().parents[2]
+             / 'soma_description' / 'urdf' / 'soma_arm.xacro').read_text()
+    found = [float(m) for m in re.findall(r'box_inertia m="([0-9.]+)"', xacro)]
+    # turntable, upper arm, forearm, wrist, gripper base, finger l, finger r
+    assert found == [0.10, 0.18, 0.16, 0.09, 0.12, 0.03, 0.03]
+
+
+def test_torque_model_never_passes_a_pose_the_urdf_masses_reject(dims):
+    # 2026-12-03: the uniform 0.7 kg model reads high when stretched and a
+    # little low when bent, but only far from the limit. Near the limit it
+    # must stay the stricter one until an arm is weighed: a model that
+    # passes what the URDF estimate rejects has loosened a safety limit.
+    lim = limits('left')
+
+    def grid(joint, n):
+        lo, up = lim[joint]
+        return [lo + (up - lo) * i / (n - 1) for i in range(n)]
+
+    loosened = []
+    for q in itertools.product(grid('yaw', 31), grid('shoulder', 11),
+                               grid('elbow', 11), grid('wrist_pitch', 7)):
+        ref = _urdf_mass_torque_kgcm(q, dims)
+        if ref > MAX_BASE_TORQUE_KGCM >= estimate_base_torque_kgcm(q, dims):
+            loosened.append((q, ref))
+    assert loosened == []
+
+    stretched = (math.pi / 2 - dims['clavicle_angle'],
+                 dims['clavicle_angle'], 0.0, 0.0)
+    assert _urdf_mass_torque_kgcm(stretched, dims) == pytest.approx(10.9, abs=0.1)
+    assert estimate_base_torque_kgcm(stretched, dims) == pytest.approx(13.0, abs=0.1)
 
 
 def test_trajectory_safety_catches_mid_ramp_overload_between_safe_endpoints(dims):
