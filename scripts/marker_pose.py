@@ -6,7 +6,7 @@ container. It only reads the camera: no driver, no gate, no servo. Stop
 scripts/aim_view.py first (one process per camera).
 
     python3 scripts/marker_pose.py --marker-id 7                       # where is the marker
-    python3 scripts/marker_pose.py --marker-id 7 --above-tip 103       # and the fingertip under it
+    python3 scripts/marker_pose.py --marker-id 7 --above-tip 103 --tip-back 55   # and the fingertip
 
 The marker (2026-12-09): one face cut from the 10 cm ArUco cube of the
 Alpha 1S project, DICT_4X4_50, a 70 mm black square (the size the camera
@@ -51,13 +51,34 @@ def marker_object_points(side_mm):
     return [(-h, h, 0.0), (h, h, 0.0), (h, -h, 0.0), (-h, -h, 0.0)]
 
 
-def tip_below(center, normal_up, above_tip_mm):
-    """The fingertip, above_tip_mm down the tool from the marker's center.
-    normal_up is the marker's face normal; the tool runs against it."""
+def tip_below(center, normal_up, above_tip_mm, back_mm=0.0, left_mm=0.0):
+    """The fingertip from the marker's center and face normal.
+
+    The marker cannot sit on the tool axis (the arm itself is above the
+    gripper), so it rides on a card off to one side. The offset is three
+    lengths on one rigid part, measured once with the tool vertical: the
+    tip is above_tip_mm below the marker's face, back_mm toward the robot
+    (-x) and left_mm toward +y from the marker's center. When the tool
+    leans, that vector leans with it: it turns by the rotation that takes
+    the vertical to the marker's normal. Turns about the vertical (wrist
+    roll) are not followed; the touch test keeps the roll fixed.
+    """
     n = math.sqrt(sum(v * v for v in normal_up))
     if n < 1e-9:
         raise ValueError('degenerate normal')
-    return tuple(c - above_tip_mm * v / n for c, v in zip(center, normal_up))
+    nx, ny, nz = (v / n for v in normal_up)
+    vx, vy, vz = -back_mm, left_mm, -above_tip_mm
+    s = math.hypot(nx, ny)                       # sin of the lean, axis k = z x n / s
+    if s < 1e-12:
+        rx, ry, rz = vx, vy, vz
+    else:
+        kx, ky, c = -ny / s, nx / s, nz
+        kv = kx * vx + ky * vy                   # k . v (k has no z)
+        cx, cy, cz = ky * vz, -kx * vz, kx * vy - ky * vx   # k x v
+        rx = vx * c + cx * s + kx * kv * (1 - c)
+        ry = vy * c + cy * s + ky * kv * (1 - c)
+        rz = vz * c + cz * s
+    return (center[0] + rx, center[1] + ry, center[2] + rz)
 
 
 def tilt_components_deg(normal_up):
@@ -104,6 +125,10 @@ def main(argv=None) -> int:
     ap.add_argument('--marker-mm', type=float, default=69.65, help='black square side, mm')
     ap.add_argument('--above-tip', type=float, default=None,
                     help='mm from the closed fingertips up to the marker face, along the tool')
+    ap.add_argument('--tip-back', type=float, default=0.0,
+                    help='mm from the marker center back toward the robot to the fingers, tool vertical')
+    ap.add_argument('--tip-left', type=float, default=0.0,
+                    help='mm from the marker center toward +y (robot left) to the fingers, tool vertical')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
     args = ap.parse_args(argv)
 
@@ -129,7 +154,7 @@ def main(argv=None) -> int:
     print(f'face tilt: {fwd:+.1f} deg forward, {left:+.1f} deg left')
     tip = None
     if args.above_tip is not None:
-        tip = tip_below(center, normal, args.above_tip)
+        tip = tip_below(center, normal, args.above_tip, args.tip_back, args.tip_left)
         print(f'fingertip: x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
         print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
 

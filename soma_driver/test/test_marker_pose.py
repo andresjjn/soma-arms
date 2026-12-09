@@ -32,3 +32,19 @@ def test_a_leaning_tool_moves_the_tip_the_other_way():
 def test_a_marker_facing_down_is_refused():
     with pytest.raises(ValueError, match='down'):
         mp.tilt_components_deg((0.0, 0.0, -1.0))
+
+
+def test_an_offset_card_puts_the_tip_back_toward_the_robot():
+    tip = mp.tip_below((120.0, 85.0, 170.0), (0.0, 0.0, 1.0), 103.0, back_mm=55.0, left_mm=-4.0)
+    assert tip == pytest.approx((65.0, 81.0, 67.0))
+
+
+def test_the_offset_leans_with_the_tool():
+    lean = math.radians(10.0)                     # top of the tool leans forward
+    n = (math.sin(lean), 0.0, math.cos(lean))
+    tip = mp.tip_below((0.0, 0.0, 0.0), n, 100.0, back_mm=50.0)
+    # the vertical-tool vector (-50, 0, -100), turned 10 deg about +y
+    assert tip[0] == pytest.approx(-50.0 * math.cos(lean) - 100.0 * math.sin(lean))
+    assert tip[1] == pytest.approx(0.0)
+    assert tip[2] == pytest.approx(50.0 * math.sin(lean) - 100.0 * math.cos(lean))
+    assert math.dist(tip, (0.0, 0.0, 0.0)) == pytest.approx(math.hypot(50.0, 100.0))
