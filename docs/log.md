@@ -1188,3 +1188,38 @@ stripped). The arms do not move in it; the voice has no way to them.
   almost empty): judge level by the box edges against the grid there.
 - Andres's camera USB cable hangs loose across the right arm's path: to
   be tied along the mast before any armed motion.
+
+## 2026-12-09, the column camera calibrated against the deck (nothing moved)
+
+- Target: a notebook sheet taped to the wood in front of the plate, 22
+  black marker dots on its printed grid every 40 mm (6 columns by 4 rows,
+  the row nearest the robot without its two ends), the grid's center on
+  the robot's center line (marked by Andres). Its forward position was
+  taped from the line joining the two disc-axis marks to the end dots of
+  the nearest row: 75 mm on both sides, so the sheet is square to the
+  robot. Plate 7.4 mm thick.
+- New `scripts/deck_calibrate.py`, read-only (camera and IMU, no driver):
+  a median of 1080p frames, the sheet found by low saturation, the dots
+  by a black-hat filter (the pale notebook lines stay under it), indexed
+  on the grid, a pixel-to-deck homography and the camera pose by
+  solvePnP. The honest error is leave-one-out (each dot predicted by a
+  fit made without it): 0.33 mm mean, 0.77 mm max. Saved as
+  `calibration/deck_2026-12-09.json`, on the WOOD plane; anything on the
+  plate or standing on the deck needs the camera pose to correct for its
+  height.
+- A depthai trap found on the way: `getCameraIntrinsics(CAM_A, 1920,
+  1080)` scales the 4208x3120 calibration by 1920/4208, but the IMX214's
+  1080p is the centered 3840x2160 crop halved. The focal length came out
+  9 % short and the camera 836 mm over the wood. The OAK's stereo depth,
+  independent of both, read 927 mm to the sheet along the axis; with the
+  crop halved, solvePnP says 913 mm, and Andres's plumb from the camera's
+  center says 920. Fixed in the script, with a test on the factory
+  numbers.
+- Camera pose: 913 mm over the wood, about 85 mm in front of the disc
+  axis and 12 mm left of the center line (x moved 81 to 89 mm across
+  three runs: a small target seen from almost straight above pins the
+  height well and the horizontal position less). IMU pitch 80.5 deg,
+  roll -17 deg (roll is unreliable this close to vertical).
+- What it means for v0.3 and v0.5: the camera sees the deck in front of
+  the plate at about 0.6 mm per pixel at full resolution; the touch
+  points at x 50 to 100 mm (z 50) sit at the near edge of what it sees.

@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Calibrate the column camera against a dot grid on the deck.
+
+Run on the Jetson host with its system Python (depthai 2.32, OpenCV,
+numpy), outside the driver's container. It only reads the camera and its
+IMU: no driver, no gate, no servo. Stop scripts/aim_view.py first (one
+process per camera).
+
+    python3 scripts/deck_calibrate.py --spacing 40 \\
+        --fwd-left BL --fwd-right BR --plate D --lens-height E
+
+The grid (2026-12-09): a notebook sheet on the wood in front of the
+plate, black dots on the grid crossings every --spacing mm, rows parallel
+to the robot's front, the grid's center on the robot's center line (marked
+at the bench). Not every crossing needs a dot; the row nearest the robot
+is "row 0". Its forward position comes from its two END dots, each
+measured forward from the line joining the two disc-axis marks on the
+plate (--fwd-left, --fwd-right; robot's own left, which is the picture's
+left on this mount). Equal numbers mean the sheet is square to the robot.
+
+Robot frame (homography.py): x forward from the disc axis, y left from
+the robot's center line, both in mm, on the WOOD, which sits --plate mm
+under the plate top (the plane the arm's z counts from).
+
+What it reports and saves (calibration/deck_<date>.json, and an annotated
+crop of the sheet only, so no person or screen lands in the repo):
+
+  - the homography, with each dot's leave-one-out error in mm: fitted
+    without that dot, then asked where that dot is. That is the honest
+    number; the in-fit residual of an overdetermined grid flatters;
+  - the camera's pose from cv2.solvePnP with the OAK's factory
+    intrinsics: its height over the wood against --lens-height, and its
+    position in the robot frame;
+  - pitch and roll from the IMU, to put the camera back if it is knocked.
+
+The pure helpers sit at module level without numpy or OpenCV imports at
+the top, so the tests import this file anywhere.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT_DIR = '/tmp/soma_cam/deck'
+DECK_Z_MM = 50.0      # default touch height above the plate (touch_test.py)
+
+
+# ---------------------------------------------------------------- pure
+
+def rotated_intrinsics_ccw(fx, fy, cx, cy, width):
+    """Intrinsics after cv2.ROTATE_90_COUNTERCLOCKWISE of a width-wide frame:
+    a raw pixel (u, v) lands at (v, width - 1 - u)."""
+    return fy, fx, cy, width - 1 - cx
+
+
+def intrinsics_1080p(fx, fy, cx, cy, width, height):
+    """The IMX214's 1080p ISP frame from its full-sensor calibration.
+
+    The OAK-D Lite makes 1080p as the centered 3840x2160 crop of the
+    4208x3120 sensor, halved. depthai's getCameraIntrinsics(CAM_A, 1920,
+    1080) scales by 1920/4208 instead, a focal length 9 % short: the camera
+    came out 836 mm over the wood where the stereo depth read 927 along the
+    axis (2026-12-09). Halving the crop is what the stereo depth agrees with."""
+    if (width, height) != (4208, 3120):
+        raise ValueError(f'expected the IMX214 calibration at 4208x3120, got {width}x{height}')
+    ox, oy = (width - 3840) / 2.0, (height - 2160) / 2.0
+    return fx / 2.0, fy / 2.0, (cx - ox) / 2.0, (cy - oy) / 2.0
+
+
+def grid_angle(points) -> float:
+    """The grid's row direction in the image, radians in [-pi/4, pi/4):
+    the median over each dot's nearest neighbour, folded to a quarter turn."""
+    folded = []
+    for i, (x, y) in enumerate(points):
+        best, d2 = None, None
+        for j, (u, v) in enumerate(points):
+            if i == j:
+                continue
+            dd = (u - x) ** 2 + (v - y) ** 2
+            if d2 is None or dd < d2:
+                best, d2 = (u - x, v - y), dd
+        if best is None:
+            continue
+        a = math.atan2(best[1], best[0])
+        folded.append((a + math.pi / 4) % (math.pi / 2) - math.pi / 4)
+    if not folded:
+        raise ValueError('need at least two dots')
+    folded.sort()
+    return folded[len(folded) // 2]
+
+
+def index_grid(points):
+    """Integer (column, row) for each image dot. Columns grow to the
+    picture's right; row 0 is the lowest row in the picture (nearest the
+    robot) and rows grow up the picture, away from the robot."""
+    if len(points) < 4:
+        raise ValueError(f'need at least 4 dots, found {len(points)}')
+    a = grid_angle(points)
+    c, s = math.cos(-a), math.sin(-a)
+    rot = [(x * c - y * s, x * s + y * c) for x, y in points]
+    gaps = []
+    for i, (x, y) in enumerate(rot):
+        d = min(math.hypot(u - x, v - y) for j, (u, v) in enumerate(rot) if j != i)
+        gaps.append(d)
+    gaps.sort()
+    pitch = gaps[len(gaps) // 2]
+    x0 = min(x for x, _ in rot)
+    y1 = max(y for _, y in rot)
+    out = []
+    for x, y in rot:
+        col = (x - x0) / pitch
+        row = (y1 - y) / pitch
+        if abs(col - round(col)) > 0.3 or abs(row - round(row)) > 0.3:
+            raise ValueError('the dots do not sit on one grid: a stray mark, or perspective '
+                             'too strong for this indexing')
+        out.append((round(col), round(row)))
+    if len(set(out)) != len(out):
+        raise ValueError('two dots fell on the same grid crossing')
+    return out
+
+
+def deck_points(indices, spacing, fwd_left, fwd_right):
+    """Robot-frame (x, y) mm of every indexed dot.
+
+    The grid's center column sits on the robot's center line (marked at
+    the bench, 2026-12-09). fwd_left and fwd_right are the forward
+    distances from the line joining the two disc-axis marks to the left
+    and right END dots of row 0; their difference over the span between
+    those dots is how much the sheet is turned."""
+    row0 = sorted(c for c, r in indices if r == 0)
+    if len(row0) < 2:
+        raise ValueError('row 0 needs at least two dots')
+    c_l, c_r = row0[0], row0[-1]
+    c_mid = (min(c for c, _ in indices) + max(c for c, _ in indices)) / 2.0
+    span = spacing * (c_r - c_l)
+    sin_t = (fwd_right - fwd_left) / span
+    if abs(sin_t) > 0.2:
+        raise ValueError(f'the sheet would be turned {math.degrees(math.asin(min(1.0, abs(sin_t)))):.0f} '
+                         'deg: check the two forward measurements')
+    cos_t = math.sqrt(1.0 - sin_t * sin_t)
+    ux, uy = sin_t, -cos_t            # along the row, picture left to right = robot left to right
+    fx, fy = cos_t, sin_t             # forward, a quarter turn from it
+    # the center of row 0 (at c_mid) lies on y = 0, forward of the axis line by
+    # the measured distance interpolated to that point
+    x_c = fwd_left + (c_mid - c_l) * spacing * sin_t
+    pts = []
+    for c, r in indices:
+        along, ahead = (c - c_mid) * spacing, r * spacing
+        pts.append((x_c + along * ux + ahead * fx, along * uy + ahead * fy))
+    return pts
+
+
+def leave_one_out(image_pts, deck_pts, fit):
+    """Each dot's error (mm) when the fit is made without it."""
+    errors = []
+    for i in range(len(image_pts)):
+        cal = fit([p for j, p in enumerate(image_pts) if j != i],
+                  [p for j, p in enumerate(deck_pts) if j != i])
+        x, y = cal.pixel_to_deck(*image_pts[i])
+        errors.append(math.hypot(x - deck_pts[i][0], y - deck_pts[i][1]))
+    return errors
+
+
+# ---------------------------------------------------------- camera side
+
+def capture(seconds: float = 2.0):
+    """Median of the last frames at 1080p turned upright, mean IMU accel,
+    and the upright intrinsics (fx, fy, cx, cy)."""
+    import cv2
+    import depthai as dai
+    import numpy as np
+    p = dai.Pipeline()
+    cam = p.create(dai.node.ColorCamera)
+    cam.setBoardSocket(dai.CameraBoardSocket.CAM_A)
+    cam.setResolution(dai.ColorCameraProperties.SensorResolution.THE_1080_P)
+    cam.setFps(10)
+    imu = p.create(dai.node.IMU)
+    imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 50)
+    imu.setBatchReportThreshold(1)
+    imu.setMaxBatchReports(10)
+    for name, out in (('rgb', cam.isp), ('imu', imu.out)):
+        x = p.create(dai.node.XLinkOut)
+        x.setStreamName(name)
+        out.link(x.input)
+    with dai.Device(p) as dev:
+        m, cw, ch = dev.readCalibration().getDefaultIntrinsics(dai.CameraBoardSocket.CAM_A)
+        k = intrinsics_1080p(m[0][0], m[1][1], m[0][2], m[1][2], cw, ch)
+        q_rgb, q_imu = dev.getOutputQueue('rgb', 4, False), dev.getOutputQueue('imu', 50, False)
+        frames, samples, end = [], [], time.time() + 1.5 + seconds
+        while time.time() < end or len(frames) < 5 or not samples:
+            m = q_imu.tryGet()
+            if m is not None:
+                samples += [(a.acceleroMeter.x, a.acceleroMeter.y, a.acceleroMeter.z)
+                            for a in m.packets]
+            f = q_rgb.tryGet()
+            if f is not None and time.time() > end - seconds:
+                frames.append(f.getCvFrame())
+            time.sleep(0.005)
+    frame = np.median(np.stack(frames[-7:]), axis=0).astype(np.uint8)
+    frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    accel = tuple(sum(s[i] for s in samples) / len(samples) for i in range(3))
+    intr = rotated_intrinsics_ccw(*k, 1920)
+    return frame, accel, intr
+
+
+def find_sheet_and_dots(frame, min_dots: int = 8):
+    """The sheet and the dark round blobs inside it, as subpixel centroids.
+
+    The paper is bright and nearly colorless; the wood is bright too but
+    orange, so the sheet is looked for by low saturation, not brightness.
+    The laptop is also pale: every pale region is tried, largest first,
+    and the sheet is the first whose dark blobs sit on one grid."""
+    import cv2
+    import numpy as np
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (9, 9), 0), cv2.COLOR_BGR2HSV)
+    pale = cv2.inRange(hsv, (0, 0, 150), (180, 45, 255))
+    # an opening wide enough to cut the sheet off any glare it touches
+    pale = cv2.morphologyEx(pale, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
+    contours, _ = cv2.findContours(pale, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_area = 0.005 * frame.shape[0] * frame.shape[1]
+    # Dark spots smaller than the kernel, against their own surroundings:
+    # the black-hat ignores the slow light gradient across the sheet, and the
+    # pale blue notebook lines stay under the threshold.
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    _, dark = cv2.threshold(cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel),
+                            45, 255, cv2.THRESH_BINARY)
+    for sheet in sorted(contours, key=cv2.contourArea, reverse=True):
+        if cv2.contourArea(sheet) < min_area:
+            break
+        mask = np.zeros_like(gray)
+        cv2.drawContours(mask, [cv2.convexHull(sheet)], -1, 255, -1)
+        mask = cv2.erode(mask, np.ones((15, 15), np.uint8))  # keep off the edge shadow
+        n, _, stats, cents = cv2.connectedComponentsWithStats(cv2.bitwise_and(dark, mask))
+        dots = []
+        for i in range(1, n):
+            x, y, w, h, area = stats[i]
+            if 6 <= area <= 150 and w <= 3 * h and h <= 3 * w:
+                dots.append((float(cents[i][0]), float(cents[i][1])))
+        if len(dots) < min_dots:
+            continue
+        try:
+            index_grid(dots)
+        except ValueError:
+            continue
+        return cv2.boundingRect(sheet), dots
+    raise RuntimeError('no pale sheet with a dot grid found: is it in view and lit?')
+
+
+def camera_pose(image_pts, deck_pts, plane_z_mm, intr):
+    """Camera center in the robot frame (x, y, z mm, z from the plate top)."""
+    import cv2
+    import numpy as np
+    fx, fy, cx, cy = intr
+    k = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
+    obj = np.array([(x, y, plane_z_mm) for x, y in deck_pts], dtype=np.float64)
+    img = np.array(image_pts, dtype=np.float64)
+    ok, rvec, tvec = cv2.solvePnP(obj, img, k, None, flags=cv2.SOLVEPNP_ITERATIVE)
+    if not ok:
+        raise RuntimeError('solvePnP failed')
+    r, _ = cv2.Rodrigues(rvec)
+    center = (-r.T @ tvec).ravel()
+    proj, _ = cv2.projectPoints(obj, rvec, tvec, k, None)
+    reproj = float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - img) ** 2, axis=1))))
+    return tuple(float(v) for v in center), reproj
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--spacing', type=float, required=True, help='mm between dots')
+    ap.add_argument('--fwd-left', type=float, required=True,
+                    help='mm forward from the axis-mark line to the left end dot of row 0')
+    ap.add_argument('--fwd-right', type=float, required=True,
+                    help='mm forward from the axis-mark line to the right end dot of row 0')
+    ap.add_argument('--plate', type=float, required=True, help='D: plate thickness, mm')
+    ap.add_argument('--lens-height', type=float, default=None, help='E: lens over the wood, mm')
+    ap.add_argument('--save', action='store_true', help='write calibration/deck_<date>.json')
+    args = ap.parse_args(argv)
+
+    import cv2
+    sys.path.insert(0, os.path.join(REPO, 'soma_driver'))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from soma_driver.homography import fit_homography
+    from arm_side_view import IMU_TO_CAM, imu_to_camera
+    from aim_view import tilt_deg
+
+    frame, accel, intr = capture()
+    h, w = frame.shape[:2]
+    box, dots = find_sheet_and_dots(frame)
+    indices = index_grid(dots)
+    deck = deck_points(indices, args.spacing, args.fwd_left, args.fwd_right)
+
+    def fit(img, dk):
+        return fit_homography(img, dk, image_size=(w, h), deck_z_mm=DECK_Z_MM,
+                              date=time.strftime('%Y-%m-%d'),
+                              source='scripts/deck_calibrate.py, notebook dot grid on the wood')
+    cal = fit(dots, deck)
+    loo = leave_one_out(dots, deck, fit)
+    center, reproj_px = camera_pose(dots, deck, -args.plate, intr)
+    pitch, roll = tilt_deg(imu_to_camera(accel, IMU_TO_CAM), 'ccw')
+
+    print(f'dots found: {len(dots)}  grid: {len({c for c, _ in indices})} columns x '
+          f'{len({r for _, r in indices})} rows')
+    print(f'homography: in-fit rms {cal.rms_error_mm:.2f} mm; leave-one-out mean '
+          f'{sum(loo) / len(loo):.2f} mm, max {max(loo):.2f} mm')
+    lens_over_wood = center[2] + args.plate
+    line = (f'camera: x {center[0]:+.0f} mm, y {center[1]:+.0f} mm, {lens_over_wood:.0f} mm over '
+            f'the wood (solvePnP, reprojection {reproj_px:.2f} px)')
+    if args.lens_height is not None:
+        line += f'; tape says {args.lens_height:.0f} ({lens_over_wood - args.lens_height:+.0f})'
+    print(line)
+    print(f'IMU: pitch {pitch:.1f} deg, roll {roll:+.1f} deg')
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    view = frame.copy()
+    for (u, v), (c, r), e in zip(dots, indices, loo):
+        color = (0, 200, 0) if e < 2 else (0, 200, 255) if e < 5 else (0, 0, 255)
+        cv2.circle(view, (round(u), round(v)), 9, color, 2)
+        cv2.putText(view, f'{c},{r}', (round(u) + 10, round(v) - 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+    x, y, bw, bh = box
+    pad = 40
+    crop = view[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad]
+    img_path = os.path.join(OUT_DIR, 'deck_grid.jpg')
+    cv2.imwrite(img_path, crop)
+    print(f'annotated sheet: {img_path} (green under 2 mm, orange under 5, red beyond)')
+
+    record = {
+        'date': time.strftime('%Y-%m-%d %H:%M'),
+        'homography': cal.to_dict(),
+        'image_size': [w, h],
+        'frame': '1080p ISP turned 90 deg counterclockwise (1080x1920), median of 7 frames',
+        'plane': f'the wood, {args.plate} mm under the plate top',
+        'inputs': vars(args),
+        'dots': [{'px': [round(u, 2), round(v, 2)], 'grid': [c, r],
+                  'deck_mm': [round(dx, 1), round(dy, 1)], 'loo_error_mm': round(e, 2)}
+                 for (u, v), (c, r), (dx, dy), e in zip(dots, indices, deck, loo)],
+        'leave_one_out_mm': {'mean': round(sum(loo) / len(loo), 2), 'max': round(max(loo), 2)},
+        'camera_mm': {'x': round(center[0], 1), 'y': round(center[1], 1),
+                      'over_wood': round(lens_over_wood, 1), 'reprojection_px': round(reproj_px, 2)},
+        'imu_deg': {'pitch': round(pitch, 1), 'roll': round(roll, 1)},
+        'intrinsics_upright': [round(v, 2) for v in intr],
+    }
+    out = os.path.join(OUT_DIR, 'deck.json')
+    with open(out, 'w') as f:
+        json.dump(record, f, indent=1)
+    if args.save:
+        out = os.path.join(REPO, 'calibration', f'deck_{time.strftime("%Y-%m-%d")}.json')
+        with open(out, 'w') as f:
+            json.dump(record, f, indent=1)
+            f.write('\n')
+    print(f'record: {out}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

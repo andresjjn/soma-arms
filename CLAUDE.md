@@ -145,6 +145,7 @@ scripts/              smoke_test.sh, check_model_driver_sync.py,
                       pwm_clock_check.py (a board's real PWM frequency and pulse width, read on a Jetson GPIO)
                       arm_side_view.py (the arm's real joint angles from the side, down from the OAK's IMU)
                       aim_view.py (live aiming view for the camera: grid, pitch and roll from the OAK's IMU)
+                      deck_calibrate.py (column camera against a dot grid on the deck: homography and pose, read-only)
 ```
 
 Packages that arrive with their milestone, and not before: `soma_agent`
@@ -186,7 +187,7 @@ you if you forgot.
 ## The tests are the specification
 
 24 tests came over from the bench driver, and the suite has grown since
-(818 passing plus 12 skipped as of 2026-12-09 on a machine without ROS
+(826 passing plus 12 skipped as of 2026-12-09 on a machine without ROS
 or the mujoco wheel; the skipped ones need `rclpy`, which the ROS
 job of CI has, or xacro or mujoco, which the unit job installs). They encode every hardware contract. If a
 change breaks one, the change is wrong until proven otherwise. Never edit a
