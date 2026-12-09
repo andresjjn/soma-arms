@@ -48,22 +48,24 @@ def latest_calibration() -> str:
     return found[-1]
 
 
-def find_marker(frame, color: str, min_area: int = 15):
-    """Centroid of the largest blob of the color, or None."""
+def find_blobs(frame, color: str, min_area: int = 15):
+    """Centroids and areas of every blob of the color, largest first."""
     import cv2
     import numpy as np
     lo, hi = COLORS[color]
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, lo, hi)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     n, _, stats, cents = cv2.connectedComponentsWithStats(mask)
-    best = None
-    for i in range(1, n):
-        if stats[i][4] >= min_area and (best is None or stats[i][4] > stats[best][4]):
-            best = i
-    if best is None:
-        return None
-    return float(cents[best][0]), float(cents[best][1]), int(stats[best][4])
+    blobs = [(float(cents[i][0]), float(cents[i][1]), int(stats[i][4]))
+             for i in range(1, n) if stats[i][4] >= min_area]
+    return sorted(blobs, key=lambda b: -b[2])
+
+
+# Where a fingertip marker can be: the lanes and a margin, robot frame, mm.
+# Anything green elsewhere in the room is not it.
+WORK_X_MM = (-60.0, 200.0)
+WORK_Y_ABS_MM = 150.0
 
 
 def main(argv=None) -> int:
@@ -92,9 +94,15 @@ def main(argv=None) -> int:
         u, v = (float(t) for t in args.pixel.split(','))
         how = 'pixel given'
     else:
-        found = find_marker(frame, args.color)
+        found = None
+        for bu, bv, area in find_blobs(frame, args.color):
+            (bxn, byn), = normalized_upright([(bu, bv)], lens)
+            bx, by = ray_to_plane(cal['pose']['R'], cal['pose']['t_mm'], bxn, byn, args.z)
+            if WORK_X_MM[0] <= bx <= WORK_X_MM[1] and abs(by) <= WORK_Y_ABS_MM:
+                found = (bu, bv, area)
+                break
         if found is None:
-            print(f'no {args.color} marker in view: is the tape on top of the tip, and the tip '
+            print(f'no {args.color} marker in the work zone: is the tape on top of the tip, and the tip '
                   f'visible? (or pass --pixel u,v)')
             return 1
         u, v, area = found
