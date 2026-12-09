@@ -161,7 +161,7 @@ def test_walks_writes_csv_and_returns_home(monkeypatch, capsys, tmp_path):
     csv_path = tmp_path / 'touch.csv'
     handlers = run_main(
         monkeypatch, ros,
-        ['--arm', 'left', '--points', '-30,30', '--csv', str(csv_path)],
+        ['--arm', 'left', '--points', '-30,50', '--csv', str(csv_path)],
         answers=['', '-28.5 31.0'],
     )
     assert ros.init_kwargs == {'signal_handler_options': 'NO'}

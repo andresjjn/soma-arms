@@ -27,10 +27,13 @@ from .primitives import HOME, settle_time_s
 
 MIN_Z_MM = 10.0
 
+# 50 mm up since 2026-12-09: the clavicle points forward, so the base, which
+# swings only forward from the hang, lifts the shoulder and nothing below
+# about 30 mm is reachable; at 50 mm both lanes hold -30 .. +30.
 DEFAULT_POINTS_MM: tuple[tuple[float, float], ...] = (
-    (-30.0, 30.0),
-    (0.0, 30.0),
-    (30.0, 30.0),
+    (-30.0, 50.0),
+    (0.0, 50.0),
+    (30.0, 50.0),
 )
 
 
@@ -89,7 +92,7 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
     ap.add_argument('--arm', choices=SIDES, default='left',
                     help='which arm lane to test (default: left)')
     ap.add_argument('--points', nargs='+', default=None,
-                    help='target points as x,z in mm (default: -30,30 0,30 30,30)')
+                    help='target points as x,z in mm (default: -30,50 0,50 30,50)')
     ap.add_argument('--tilt', type=float, default=0.0,
                     help='tool tilt from vertical in degrees (default: 0)')
     ap.add_argument('--dwell', type=float, default=None,

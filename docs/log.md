@@ -1150,3 +1150,41 @@ stripped). The arms do not move in it; the voice has no way to them.
   printed "arm returned home". Now it says the arm is NOT home and how to
   bring it back; test added.
 - Suite: 814 passed, 12 skipped.
+
+## 2026-12-09, the camera on the column, and the clavicle points forward (nothing moved)
+
+- The clavicle's sign was wrong since 2026-10-27. Andres, at the bench
+  with a plumb from the left disc's center: the closed tip hangs 23 mm
+  IN FRONT of the disc axis (toward the face), and 37 mm outboard of the
+  plumb. The model had it 28.7 mm behind. `clavicle_angle` is now -2.068
+  in dimensions.yaml and the xacro: same magnitude, the camera's reading
+  of 2026-10-27, opposite sign. The model now puts the hanging tip at
+  +28.7 mm against 23 measured: a 5.7 mm residual, about what a 1 deg
+  shoulder zero error does over the 306 mm below the shoulder. It goes to
+  the fit on touch trials with the rest (mount_h, clavicle_angle, the
+  base and shoulder scales). The 37 mm outboard is not explained yet: the
+  model puts the disc's outer face 27.25 mm inside the tip's lane; to
+  check where the plumb hung before changing anything.
+- Consequence, and a real one: the base swings only forward from the
+  hang (left -2.52 .. -0.07 rad), and forward now LIFTS the clavicle, so
+  the hanging tip (37 mm up) is about the lowest the arm gets. Nothing
+  below 30 mm is reachable; at 30 mm only the left lane holds a short
+  band (-20 .. 0 mm); at 50 mm both lanes hold -30 .. +30. The touch
+  test's default points move from z = 30 to z = 50 mm, and the tests
+  that encoded the old reach were rewritten with these numbers (the
+  hardware fact that changed is the sign above). The 2026-10-27 plan of
+  reaching under the hanging tip by swinging the clavicle down was the
+  model's, never the metal's.
+- test_dimensions_sync's regex did not accept a negative xacro literal;
+  it does now.
+- The OAK-D Lite moved to a mast on the robot's own column, on a ball
+  head, high above the box. New `scripts/aim_view.py`: live view (MJPEG
+  on 8092, localhost), grid, and pitch and roll from the OAK's IMU after
+  the software rotation (`--rotate ccw` on this mount: the robot's front
+  up in the picture). Looking almost straight down (pitch 82.5 deg) the
+  box and the hanging arms hide the plate under the tips; two white
+  marker dots 120 mm in front of each tip are visible. Above about 80 deg
+  of pitch the roll reading is noise (gravity leaves the image plane
+  almost empty): judge level by the box edges against the grid there.
+- Andres's camera USB cable hangs loose across the right arm's path: to
+  be tied along the mast before any armed motion.

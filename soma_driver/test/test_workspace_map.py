@@ -78,22 +78,24 @@ def test_lanes_are_symmetric_and_outboard_of_the_box(dims):
     assert wm.lane_y('left', dims) > dims['mount_ly'] / 2
 
 
-def test_plate_level_reach_is_a_narrow_band_around_the_axis(dims):
-    r = runs(10, 'right', dims)
-    assert len(r) == 1
-    a, b = r[0]
-    assert a <= 0 <= b
-    # Since 2026-10-27 (the clavicle rises 15.6 mm and the disc sits at
-    # 327.2) the hanging tip is 37 mm up: reaching 10 mm folds the yaw and
-    # the band grows to about -85 .. +60 mm.
-    assert max(abs(a), abs(b)) <= 100
+def test_nothing_below_the_hanging_tip_is_reachable(dims):
+    # 2026-12-09: the clavicle points FORWARD and up (sign measured at the
+    # bench: the hanging tip sits 23 mm in front of the disc axis). The
+    # base swings only forward from the hang, which lifts the shoulder, so
+    # the hanging tip (37 mm up) is about as low as the arm gets: the plate
+    # is out of reach, and at 30 mm only the left lane holds a short band.
+    for side in ('left', 'right'):
+        assert runs(10, side, dims) == []
+        assert runs(20, side, dims) == []
+    assert runs(30, 'right', dims) == []
+    (a, b), = runs(30, 'left', dims)
+    assert a <= 0 <= b and b - a <= 40
 
 
 def test_reach_widens_from_the_plate_up_to_fifty_mm(dims):
-    # The left arm: the right's short yaw and wrist bands make its lane
-    # lopsided since the 2026-10-27 geometry (front reach gone by 50 mm).
+    # The left arm, from the lowest height it reaches (see above).
     widths = []
-    for z in (10, 20, 30, 50):
+    for z in (30, 40, 50, 60):
         r = runs(z, 'left', dims)
         assert len(r) == 1, z
         widths.append(r[0][1] - r[0][0])
@@ -114,15 +116,15 @@ def test_a_tool_tilt_lengthens_the_lane(dims):
 
 def test_solve_returns_command_frame_values_inside_the_map(dims):
     # (0.05, 0.06) was reachable on nominal radians; real radians
-    # (2026-10-26) and the rising clavicle (2026-10-27) shrank the right
-    # arm's level reach: (0.03, 0.03) is a point it still holds level.
-    q = wm.solve((0.03, 0.03), 0.0, 'right', dims, yaw_step_deg=2.0)
+    # (2026-10-26), the rising clavicle (2026-10-27) and its forward sign
+    # (2026-12-09) moved the right arm's level reach up: (0.03, 0.05).
+    q = wm.solve((0.03, 0.05), 0.0, 'right', dims, yaw_step_deg=2.0)
     assert q is not None
     for joint, value in zip(wm.JOINTS, q):
         spec = SERVO_MAP[f'right_arm_{joint}_joint']
         assert spec.lower + 0.1 <= value <= spec.upper - 0.1, joint
     pts, phi = wm.fk(q, dims)     # under the +1 hypothesis command == model
-    assert math.dist(pts[-1], (0.03, 0.03)) < 1e-9
+    assert math.dist(pts[-1], (0.03, 0.05)) < 1e-9
     assert abs(phi) < 1e-9
     assert wm.solve((0.4, 0.06), 0.0, 'right', dims, yaw_step_deg=2.0) is None
 

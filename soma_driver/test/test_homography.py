@@ -74,7 +74,8 @@ def test_fit_homography_on_real_october_bench_marks():
     # A smoke test on real pixels, not a validation: four points always fit
     # a homography exactly, so the zero residual below proves nothing about
     # accuracy. The deck coordinates are ASSUMED: the near marks sat under the
-    # closed tips at home, which the model puts at x = -29 mm, not 0, and on
+    # closed tips at home, which sit 23 mm in front of the disc axis (measured
+    # 2026-12-09), not at 0, and on
     # 2026-10-26 they measured about 186 mm apart against 162 mm of lanes
     # (docs/log.md). Validating needs 5+ measured deck points and a held-out
     # residual.
@@ -151,7 +152,9 @@ def test_assign_lane_refuses_dead_zone_and_outboard_clicks(dims):
 def test_pixel_and_er2_point_to_pose_round_trip_with_fk(dims):
     deck_pts = [(-70.0, 81.0), (70.0, 81.0), (70.0, -81.0), (-70.0, -81.0)]
     img_pts = _synthetic_camera_project(deck_pts)
-    cal = fit_homography(img_pts, deck_pts, image_size=(640, 360), deck_z_mm=30.0)
+    # 50 mm: since the clavicle sign fix of 2026-12-09 nothing below about
+    # 30 mm is reachable.
+    cal = fit_homography(img_pts, deck_pts, image_size=(640, 360), deck_z_mm=50.0)
 
     target_deck = (-30.0, 81.0)
     u, v = _synthetic_camera_project([target_deck])[0]
@@ -160,7 +163,7 @@ def test_pixel_and_er2_point_to_pose_round_trip_with_fk(dims):
     q = tuple(pose[f'left_arm_{j}_joint'] for j in JOINTS)
     pts, _ = fk(q, dims)
     assert pts[-1][0] == pytest.approx(-0.030, abs=1e-5)
-    assert pts[-1][1] == pytest.approx(0.030, abs=1e-5)
+    assert pts[-1][1] == pytest.approx(0.050, abs=1e-5)
 
     # ER 2 normalized [y, x] in 0..1000 maps through the same pipeline.
     er2_yx = [v / 360.0 * 1000.0, u / 640.0 * 1000.0]

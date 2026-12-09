@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 DIMENSIONS = REPO / 'soma_description' / 'config' / 'dimensions.yaml'
 
 PROP_RE = re.compile(
-    r'<xacro:property\s+name="(\w+)"\s+value="([0-9][0-9.eE+-]*)"\s*/>')
+    r'<xacro:property\s+name="(\w+)"\s+value="(-?[0-9][0-9.eE+-]*)"\s*/>')
 
 
 def xacro_literals(path: Path) -> dict:

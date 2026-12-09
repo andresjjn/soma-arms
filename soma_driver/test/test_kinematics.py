@@ -164,7 +164,7 @@ def test_trajectory_safety_catches_mid_ramp_overload_between_safe_endpoints(dims
     assert mid_fault is not None and 'tick' in mid_fault and 'torque' in mid_fault
 
     # Safe transition from home to a lane target passes every 50 Hz tick.
-    pose = solve_pose((0.0, 0.030), 'left', dims)
+    pose = solve_pose((0.0, 0.050), 'left', dims)
     assert pose is not None
     q_safe = tuple(pose[f'left_arm_{j}_joint'] for j in JOINTS)
     assert check_trajectory_safety(q_home, q_safe, 'left', dims) is None
@@ -174,10 +174,12 @@ def test_mock_round_trip_ik_then_fk_over_both_lanes(dims):
     """Next-session gate #3: mock round trip ik() then fk() over y = +-81 mm."""
     dt = 1.0 / 50.0  # ArmController RATE_HZ
     lane_points_m = {
-        'left': [(-0.070, 0.040), (-0.030, 0.030), (0.0, 0.030),
-                 (0.030, 0.030), (0.070, 0.040)],
-        'right': [(-0.070, 0.040), (-0.050, 0.030), (-0.030, 0.030),
-                  (0.0, 0.030), (0.030, 0.030)],
+        # 50 mm up since the clavicle sign fix of 2026-12-09: below about
+        # 30 mm neither lane is reachable (the base swings only forward).
+        'left': [(-0.070, 0.050), (-0.030, 0.050), (0.0, 0.050),
+                 (0.030, 0.050), (0.070, 0.050)],
+        'right': [(-0.050, 0.050), (-0.030, 0.050), (0.0, 0.050),
+                  (0.030, 0.050), (0.070, 0.050)],
     }
 
     for side in SIDES:

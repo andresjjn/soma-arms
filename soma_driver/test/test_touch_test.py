@@ -65,10 +65,10 @@ def test_plan_trials_rejects_unreachable_and_unsafe_points_before_motion(dims):
 
 
 def test_run_trials_records_errors_rejects_nan_and_returns_home(dims):
-    trials = plan_trials('left', [(-30.0, 30.0), (0.0, 30.0)], dims=dims)
+    trials = plan_trials('left', [(-30.0, 50.0), (0.0, 50.0)], dims=dims)
     published = []
     # Includes an invalid 'nan 30' input that must re-prompt safely.
-    answers = iter(['', 'nan 30', '-28.0 31.5', '', '0.5 29.0'])
+    answers = iter(['', 'nan 30', '-28.0 51.5', '', '0.5 49.0'])
     logs = []
 
     results = run_trials(
@@ -83,7 +83,7 @@ def test_run_trials_records_errors_rejects_nan_and_returns_home(dims):
 
 
 def test_run_trials_unwinds_home_on_abort_and_interrupt_during_publish(dims):
-    trials = plan_trials('left', [(-30.0, 30.0), (0.0, 30.0)], dims=dims)
+    trials = plan_trials('left', [(-30.0, 50.0), (0.0, 50.0)], dims=dims)
     published = []
     answers = iter(['', 'q'])
     results = run_trials(
@@ -111,7 +111,7 @@ def test_a_second_interrupt_stops_the_unwind_and_never_claims_home(dims):
     # 2026-12-03, mock rehearsal: Ctrl-C, then Ctrl-C again while the arm
     # walked home. The walk stopped half way and the tool still said
     # 'arm returned home'. On the metal that is a lie about where the arm is.
-    trials = plan_trials('left', [(-30.0, 30.0), (0.0, 30.0)], dims=dims)
+    trials = plan_trials('left', [(-30.0, 50.0), (0.0, 50.0)], dims=dims)
     published, said = [], []
     answers = iter(['', 's', ''])
 
@@ -138,8 +138,8 @@ def test_a_second_interrupt_stops_the_unwind_and_never_claims_home(dims):
 
 
 def test_write_csv_and_summarize(tmp_path, dims):
-    trials = plan_trials('left', [(-30.0, 30.0), (-30.0, 30.0)], dims=dims)
-    answers = iter(['', '-29.0 30.0', '', '-27.0 30.0'])
+    trials = plan_trials('left', [(-30.0, 50.0), (-30.0, 50.0)], dims=dims)
+    answers = iter(['', '-29.0 50.0', '', '-27.0 50.0'])
     results = run_trials(
         trials, 'left', lambda _: None, lambda _: None,
         lambda _: next(answers), lambda _: None, dwell=0.1)
@@ -155,4 +155,4 @@ def test_write_csv_and_summarize(tmp_path, dims):
     text = summarize(results)
     assert 'mean error 2.00 mm' in text
     assert 'max 3.00 mm' in text
-    assert 'repeatability max spread: (-30, 30) mm: 2.00 mm (2 trials)' in text
+    assert 'repeatability max spread: (-30, 50) mm: 2.00 mm (2 trials)' in text
