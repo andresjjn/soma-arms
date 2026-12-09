@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Where is the gripper? The column camera alone answers, from an ArUco on it.
+
+Run on the Jetson host with its system Python, outside the driver's
+container. It only reads the camera: no driver, no gate, no servo. Stop
+scripts/aim_view.py first (one process per camera).
+
+    python3 scripts/marker_pose.py --marker-id 7                       # where is the marker
+    python3 scripts/marker_pose.py --marker-id 7 --above-tip 103       # and the fingertip under it
+
+The marker (2026-12-09): one face cut from the 10 cm ArUco cube of the
+Alpha 1S project, DICT_4X4_50, a 70 mm black square (the size the camera
+confirmed on the cube: 0.82 px of corner residual at 70 mm, 2.86 at 72),
+on flat card, horizontal and face up on top of the gripper. Its four
+corners give its full pose by solvePnP through the factory lens model;
+the deck calibration (calibration/deck_*.json) carries it into the robot
+frame. x and y come from where it is seen, z from how big it is seen: a
+1 % error in the marker's size is about 1 % of the 750 mm to the camera,
+some 7 mm of z, so the size is the one number to get right.
+
+--above-tip is the distance from the closed fingertips up to the marker's
+face, along the tool. The marker's own tilt says which way "down the
+tool" is, so a gripper that leans does not drag the tip estimate with it.
+
+Each reading is appended to /tmp/soma_cam/marker_pose.csv.
+
+The pure helpers sit at module level without numpy or OpenCV imports at
+the top, so the tests import this file anywhere.
+"""
+import argparse
+import csv
+import glob
+import json
+import math
+import os
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG = '/tmp/soma_cam/marker_pose.csv'
+
+
+# ---------------------------------------------------------------- pure
+
+def marker_object_points(side_mm):
+    """The marker's corners in its own frame, in ArUco's order (top left,
+    top right, bottom right, bottom left), z out of the face."""
+    if not side_mm > 0:
+        raise ValueError('the marker side must be positive')
+    h = side_mm / 2.0
+    return [(-h, h, 0.0), (h, h, 0.0), (h, -h, 0.0), (-h, -h, 0.0)]
+
+
+def tip_below(center, normal_up, above_tip_mm):
+    """The fingertip, above_tip_mm down the tool from the marker's center.
+    normal_up is the marker's face normal; the tool runs against it."""
+    n = math.sqrt(sum(v * v for v in normal_up))
+    if n < 1e-9:
+        raise ValueError('degenerate normal')
+    return tuple(c - above_tip_mm * v / n for c, v in zip(center, normal_up))
+
+
+def tilt_components_deg(normal_up):
+    """How far the face normal leans from the vertical: (forward, left),
+    degrees, positive when the top of the tool leans toward +x or +y."""
+    nx, ny, nz = normal_up
+    if nz <= 0:
+        raise ValueError('the marker faces down: it cannot be seen from above')
+    return math.degrees(math.atan2(nx, nz)), math.degrees(math.atan2(ny, nz))
+
+
+# ---------------------------------------------------------- camera side
+
+def marker_in_robot(corners_px, side_mm, cal, lens):
+    """(center xyz, normal_up xyz, reprojection px) of one marker, robot frame."""
+    import cv2
+    import numpy as np
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from deck_calibrate import normalized_upright
+    rays = np.array(normalized_upright(corners_px, lens), dtype=np.float64)
+    obj = np.array(marker_object_points(side_mm), dtype=np.float64)
+    ok, rv, tv = cv2.solvePnP(obj, rays, np.eye(3), None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+    if not ok:
+        raise RuntimeError('solvePnP failed on the marker')
+    rm, _ = cv2.Rodrigues(rv)
+    proj, _ = cv2.projectPoints(obj, rv, tv, np.eye(3), None)
+    reproj = lens[0][0] * float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - rays) ** 2, axis=1))))
+    r = np.array(cal['pose']['R'])
+    t = np.array(cal['pose']['t_mm'])
+    center = r.T @ (tv.ravel() - t)              # camera frame back to the robot frame
+    normal = r.T @ rm[:, 2]                      # ArUco z points out of the face, at the camera
+    if normal[2] < 0:
+        normal = -normal
+    return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--marker-id', type=int, required=True, help='the id printed under the marker')
+    ap.add_argument('--marker-mm', type=float, default=70.0, help='black square side, mm')
+    ap.add_argument('--above-tip', type=float, default=None,
+                    help='mm from the closed fingertips up to the marker face, along the tool')
+    ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
+    args = ap.parse_args(argv)
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from deck_calibrate import capture, detect_markers
+
+    path = args.calibration or sorted(glob.glob(os.path.join(REPO, 'calibration', 'deck_*.json')))[-1]
+    with open(path) as f:
+        cal = json.load(f)
+    lens = (tuple(cal['lens_raw_1080p']['fxfycxcy']), cal['lens_raw_1080p']['dist'])
+
+    frame, _, _ = capture(seconds=1.0)
+    found = detect_markers(frame)
+    if args.marker_id not in found:
+        print(f'marker {args.marker_id} not in view (seen: {sorted(found) or "none"})')
+        return 1
+    corners = found[args.marker_id]
+    center, normal, reproj = marker_in_robot(corners, args.marker_mm, cal, lens)
+    fwd, left = tilt_components_deg(normal)
+    side_px = sum(math.dist(corners[i], corners[(i + 1) % 4]) for i in range(4)) / 4.0
+    print(f'marker {args.marker_id}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm '
+          f'(z over the plate; {side_px:.0f} px across, reprojection {reproj:.2f} px)')
+    print(f'face tilt: {fwd:+.1f} deg forward, {left:+.1f} deg left')
+    tip = None
+    if args.above_tip is not None:
+        tip = tip_below(center, normal, args.above_tip)
+        print(f'fingertip: x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
+        print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
+
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    new = not os.path.exists(LOG)
+    with open(LOG, 'a', newline='') as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(['time', 'id', 'x', 'y', 'z', 'tilt_fwd_deg', 'tilt_left_deg',
+                        'tip_x', 'tip_y', 'tip_z', 'reproj_px', 'calibration'])
+        w.writerow([time.strftime('%Y-%m-%d %H:%M:%S'), args.marker_id,
+                    *(f'{v:.1f}' for v in center), f'{fwd:.2f}', f'{left:.2f}',
+                    *((f'{v:.1f}' for v in tip) if tip else ('', '', '')),
+                    f'{reproj:.2f}', os.path.basename(path)])
+    print(f'logged: {LOG}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
