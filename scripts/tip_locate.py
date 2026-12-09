@@ -36,7 +36,7 @@ OUT = '/tmp/soma_cam/deck/tip.jpg'
 # HSV ranges (OpenCV: H 0..180). The deck is orange wood, the plate black,
 # the servo wires red, orange and brown: green and blue stand out.
 COLORS = {
-    'green': ((40, 80, 60), (85, 255, 255)),
+    'green': ((35, 40, 40), (90, 255, 255)),   # pale green tape reads saturation ~50 (2026-12-09)
     'blue': ((95, 100, 60), (125, 255, 255)),
 }
 
