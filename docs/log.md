@@ -1223,3 +1223,12 @@ stripped). The arms do not move in it; the voice has no way to them.
 - What it means for v0.3 and v0.5: the camera sees the deck in front of
   the plate at about 0.6 mm per pixel at full resolution; the touch
   points at x 50 to 100 mm (z 50) sit at the near edge of what it sees.
+- `deck_calibrate.py --check` added: the dots against the saved
+  calibration, matched by grid index. Run right after Andres tightened
+  the ball head and tied the USB cable to the mast, it read MOVED: 4.6 px,
+  2.8 mm mean on the deck, IMU pitch 80.5 to 80.2 deg and roll -17.3 to
+  -16.6. Recalibrated with the sheet untouched (leave-one-out 0.34 mm
+  mean, 0.83 max; 915 mm over the wood, plumb 920), and the check right
+  after read UNMOVED (0.25 mm mean, 0.56 max). The calibration on record
+  is the one with the camera fixed. Leave the sheet taped: it is the
+  check.
