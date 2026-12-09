@@ -50,6 +50,13 @@ def test_parse_cli_and_points_reject_unsafe_or_malformed_inputs():
         parse_cli(['--tilt', 'nan'])
 
 
+def test_the_default_points_are_reachable_by_both_arms_and_in_the_cameras_view(dims):
+    from soma_driver.touch_test import CAMERA_VISIBLE_FROM_X_MM
+    for side in ('left', 'right'):
+        assert len(plan_trials(side, list(DEFAULT_POINTS_MM), dims=dims)) == 3
+    assert all(x >= CAMERA_VISIBLE_FROM_X_MM for x, _ in DEFAULT_POINTS_MM)
+
+
 def test_plan_trials_rejects_unreachable_and_unsafe_points_before_motion(dims):
     trials = plan_trials('left', list(DEFAULT_POINTS_MM), dims=dims)
     assert len(trials) == 3

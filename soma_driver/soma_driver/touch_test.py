@@ -27,13 +27,16 @@ from .primitives import HOME, settle_time_s
 
 MIN_Z_MM = 10.0
 
-# 50 mm up since 2026-12-09: the clavicle points forward, so the base, which
-# swings only forward from the hang, lifts the shoulder and nothing below
-# about 30 mm is reachable; at 50 mm both lanes hold -30 .. +30.
+# In front, where the column camera sees them (2026-12-09). From the mast
+# the box, the eyes and the arms hide each lane behind about x = +55 mm, so
+# a point there can only be taped by hand, which failed the same day. At
+# z = 60 the planner passes x = 40 .. 100 on the left lane and 40 .. 85 on
+# the right: these three fit both, with 5 mm to spare on the right.
+CAMERA_VISIBLE_FROM_X_MM = 55.0
 DEFAULT_POINTS_MM: tuple[tuple[float, float], ...] = (
-    (-30.0, 50.0),
-    (0.0, 50.0),
-    (30.0, 50.0),
+    (60.0, 60.0),
+    (70.0, 60.0),
+    (80.0, 60.0),
 )
 
 
@@ -92,7 +95,7 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
     ap.add_argument('--arm', choices=SIDES, default='left',
                     help='which arm lane to test (default: left)')
     ap.add_argument('--points', nargs='+', default=None,
-                    help='target points as x,z in mm (default: -30,50 0,50 30,50)')
+                    help='target points as x,z in mm (default: 60,60 70,60 80,60, in the camera view)')
     ap.add_argument('--tilt', type=float, default=0.0,
                     help='tool tilt from vertical in degrees (default: 0)')
     ap.add_argument('--dwell', type=float, default=None,

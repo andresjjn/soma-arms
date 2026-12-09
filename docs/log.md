@@ -1274,3 +1274,13 @@ stripped). The arms do not move in it; the voice has no way to them.
      clear view. x = 0 and -70 land on the box, the eyes and the arms.
      v0.3's "click a pocket in the camera image" cannot work for two
      pockets out of three on this geometry, however precise the camera.
+- Andres's decision: the camera stays where it is (fixed, and the mast has
+  no more reach forward); the set points move into its view instead, and
+  nothing needs to see x = 0. The touch test's default points become
+  (60, 60), (70, 60), (80, 60) mm for both arms: at z = 60 the planner
+  passes x = 40 .. 100 on the left lane and 40 .. 85 on the right, and
+  projected through the pose they land clear of the box, at the front
+  edge of the plate. A test holds them reachable by both arms and in
+  view (x >= 55). The cell's pockets follow the same rule when the deck is
+  drawn: in front, where the camera sees, at the lane y the camera
+  measures.
