@@ -396,6 +396,11 @@ def detect_markers(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    # A card on the gripper, near the edge of the raw frame, bends its edges
+    # past the default 0.03 (lens distortion plus a card that is not quite
+    # flat): 0.08 found it on 2026-12-09. Error correction stays at its
+    # default; at 1.0 a false id 37 appeared on the same frame.
+    params.polygonalApproxAccuracyRate = 0.08
     det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), params)
     corners, ids, _ = det.detectMarkers(gray)
     if ids is None:
