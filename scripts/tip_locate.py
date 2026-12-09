@@ -10,12 +10,16 @@ servo. Stop scripts/aim_view.py first (one process per camera).
     python3 scripts/tip_locate.py --z 52 --color blue
     python3 scripts/tip_locate.py --z 52 --pixel 612,1104     # no marker: a pixel read off the view
 
-A small piece of colored tape on top of the fingertip is the marker. The
-camera pins the ray through it; the height measured with the ruler (mm
-above the plate top, the easy measurement) says where along that ray the
-tip is. The pose comes from the deck calibration (scripts/deck_calibrate.py,
+A small piece of colored tape on the gripper is the marker. The camera
+pins the ray through it; the height OF THE MARKER measured with the ruler
+(mm above the plate top, the easy measurement) says where along that ray
+it is. Cut the ray at the tip's height instead and the answer slides by
+the ray's slope times the difference: the rays to the lanes lean 0.12 to
+0.15 from the vertical on this mount (2026-12-09), so a marker 50 mm above
+the tip read at the tip's height is 6 to 7 mm off. --marker-above-tip
+turns the marker's height into the tip's, for a vertical tool only. The pose comes from the deck calibration (scripts/deck_calibrate.py,
 through the factory lens model). A height wrong by 10 mm moves the answer
-by about 10 x the ray's slope: near the image center, a millimetre or two.
+by 1.2 to 1.5 mm.
 
 It prints x and y in the robot frame (x forward of the disc axis, y left
 of the center line) and saves the frame with the marker ringed at
@@ -64,7 +68,10 @@ def find_marker(frame, color: str, min_area: int = 15):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--z', type=float, required=True, help='tip height over the plate top, mm (ruler)')
+    ap.add_argument('--z', type=float, required=True,
+                    help='height of the MARKER over the plate top, mm (ruler)')
+    ap.add_argument('--marker-above-tip', type=float, default=0.0,
+                    help='mm from the fingertip up to the marker along a VERTICAL tool')
     ap.add_argument('--color', choices=sorted(COLORS), default='green')
     ap.add_argument('--pixel', default=None, help='u,v of the tip in the upright frame, instead of a marker')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
@@ -95,8 +102,9 @@ def main(argv=None) -> int:
     (xn, yn), = normalized_upright([(u, v)], lens)
     x, y = ray_to_plane(cal['pose']['R'], cal['pose']['t_mm'], xn, yn, args.z)
     print(f'tip at pixel ({u:.0f}, {v:.0f}) [{how}]')
-    print(f'robot frame at z {args.z:g} mm: x {x:+.1f} mm, y {y:+.1f} mm')
-    print(f'type into the touch test:  {x:.1f} {args.z:g}')
+    tip_z = args.z - args.marker_above_tip
+    print(f'marker in the robot frame at z {args.z:g} mm: x {x:+.1f} mm, y {y:+.1f} mm')
+    print(f'type into the touch test (tip, vertical tool):  {x:.1f} {tip_z:g}')
 
     view = frame.copy()
     cv2.circle(view, (round(u), round(v)), 14, (0, 0, 255), 2)

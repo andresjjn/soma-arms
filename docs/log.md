@@ -1258,3 +1258,19 @@ stripped). The arms do not move in it; the voice has no way to them.
   runs (79 to 109 mm) as the lens model changed: a small target seen from
   above pins the height, not that; at the tip's 57 mm over the wood it is
   worth about 2 mm.
+- Review of the path, on Andres's question. Three findings, numbers from
+  the calibration on record:
+  1. The camera looks almost straight down: the rays to the lanes lean
+     0.12 to 0.15 from the vertical, so it measures x and y about seven
+     times better than z. The ruler stays for z.
+  2. tip_locate.py cut the ray at the TIP's height while the marker sits
+     on top of the gripper: 6 to 7 mm of error for a marker 50 mm up.
+     Fixed: --z is the marker's height, --marker-above-tip converts.
+  3. Coverage, the binding one. The plan's pockets (x = -70, 0, +70 at
+     z = 40 on each lane) and the z = 50 reach band, projected through the
+     calibrated pose onto a live frame
+     (docs/media/camera/2026-12-09/reach_overlay.jpg): only the front end
+     of each lane, x from about +55 to +80 mm, is both reachable and in
+     clear view. x = 0 and -70 land on the box, the eyes and the arms.
+     v0.3's "click a pocket in the camera image" cannot work for two
+     pockets out of three on this geometry, however precise the camera.
