@@ -401,7 +401,7 @@ def add_cube(args) -> int:
     (mid, detected), = markers.items()
     by_grid = {tuple(d['grid']): d['deck_mm'] for d in rec['dots']}
     deck4 = cube_marker_corners(by_grid[CUBE_CORNER_DOT[args.cube]], args.cube,
-                                100.0, args.marker_side)
+                                args.cube_size, args.marker_side)
     z = args.cube_height - plate
     r_old, t_old = np.array(rec['pose']['R']), np.array(rec['pose']['t_mm'])
     (fx, fy, cx, cy), _ = lens
@@ -424,7 +424,7 @@ def add_cube(args) -> int:
     rec['raised'] = [r for r in rec.get('raised', []) if r['side'] != args.cube] + [{
         'side': args.cube, 'id': mid, 'z_mm': z, 'px': [list(p) for p in matched],
         'deck_mm': [list(p) for p in deck4], 'cube_height_mm': args.cube_height,
-        'marker_side_mm': args.marker_side}]
+        'marker_side_mm': args.marker_side, 'cube_size_mm': args.cube_size}]
     img = [tuple(d['px']) for d in rec['dots']]
     obj = [(d['deck_mm'][0], d['deck_mm'][1], -plate) for d in rec['dots']]
     for r in rec['raised']:
@@ -471,6 +471,8 @@ def main(argv=None) -> int:
                     help='add the ArUco cube on this side as a raised plane to the saved calibration')
     ap.add_argument('--cube-height', type=float, default=None, help='cube top over the wood, mm')
     ap.add_argument('--marker-side', type=float, default=None, help="the up marker's black square, mm")
+    ap.add_argument('--cube-size', type=float, default=None,
+                    help='edge of the cube top, mm: the marker center sits half of it from the corner')
     ap.add_argument('--calibration', default=None, help='for --cube: default the newest deck_*.json')
     ap.add_argument('--spacing', type=float, help='mm between dots')
     ap.add_argument('--fwd-left', type=float,
@@ -482,8 +484,8 @@ def main(argv=None) -> int:
     ap.add_argument('--save', action='store_true', help='write calibration/deck_<date>.json')
     args = ap.parse_args(argv)
     if args.cube is not None:
-        if None in (args.cube_height, args.marker_side):
-            ap.error('--cube needs --cube-height and --marker-side')
+        if None in (args.cube_height, args.marker_side, args.cube_size):
+            ap.error('--cube needs --cube-height, --cube-size and --marker-side (all measured)')
         return add_cube(args)
     if args.check is None and None in (args.spacing, args.fwd_left, args.fwd_right, args.plate):
         ap.error('--spacing, --fwd-left, --fwd-right and --plate are needed to calibrate')
