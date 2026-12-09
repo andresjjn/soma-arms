@@ -410,7 +410,17 @@ def add_cube(args) -> int:
         c = r @ np.array(p, float) + t
         return fy * c[0] / c[2] + cy, fx * c[1] / c[2] + (1919 - cx)
     predicted = [to_px((x, y, z), r_old, t_old) for x, y in deck4]
-    matched = match_corners(predicted, detected, max_px=40.0)
+    want = (sum(x for x, _ in deck4) / 4.0, sum(y for _, y in deck4) / 4.0)
+    rays_now = normalized_upright(detected, lens)
+    seen = [ray_to_plane(r_old.tolist(), t_old.tolist(), xn, yn, z) for xn, yn in rays_now]
+    at = (sum(x for x, _ in seen) / 4.0, sum(y for _, y in seen) / 4.0)
+    print(f'marker id {mid}: its center reads ({at[0]:.0f}, {at[1]:.0f}) mm at z {z:g}; '
+          f'the {args.cube} placement puts it at ({want[0]:.0f}, {want[1]:.0f})')
+    try:
+        matched = match_corners(predicted, detected, max_px=40.0)
+    except ValueError as e:
+        print(f'not matched: {e}')
+        return 1
     rec['raised'] = [r for r in rec.get('raised', []) if r['side'] != args.cube] + [{
         'side': args.cube, 'id': mid, 'z_mm': z, 'px': [list(p) for p in matched],
         'deck_mm': [list(p) for p in deck4], 'cube_height_mm': args.cube_height,
