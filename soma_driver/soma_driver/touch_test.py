@@ -18,12 +18,16 @@ from .kinematics import (
     ELBOW_CURL_FLOOR_RAD,
     JOINTS,
     MAX_BASE_TORQUE_KGCM,
+    MIN_CLEARANCE_Z_M,
     SIDES,
     check_trajectory_safety,
+    fk,
     load_dimensions,
     solve_pose,
 )
 from .primitives import HOME, settle_time_s
+from .servo_map import SERVO_MAP
+from .trajectory import JointMotion
 
 MIN_Z_MM = 10.0
 
@@ -102,7 +106,16 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                     help='override settle wait in seconds (default: auto from ramp)')
     ap.add_argument('--csv', type=Path, default=None,
                     help='output CSV path (default: calibration/touch_test_<stamp>_<arm>.csv)')
-    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv'}
+    ap.add_argument('--dab', type=float, nargs='+', default=None, metavar='X',
+                    help='dab mode: x in mm of each dot to mark on the raised surface')
+    ap.add_argument('--surface', type=float, default=None,
+                    help='dab mode: top of the paper on the box, mm over the plate (from the camera)')
+    ap.add_argument('--box-near', type=float, default=None,
+                    help='dab mode: x in mm of the box edge facing the robot (from the camera)')
+    ap.add_argument('--pen', type=float, default=0.0,
+                    help='dab mode: mm a pen sticks out past the fingertips (default 0: inked fingertips)')
+    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv',
+                   '--dab', '--surface', '--box-near', '--pen'}
     raw_points: list[str] = []
     filtered: list[str] = []
     i = 0
@@ -125,6 +138,14 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
         ap.error('--tilt must be finite')
     if args.dwell is not None and (not math.isfinite(args.dwell) or args.dwell <= 0.0):
         ap.error('--dwell must be > 0')
+    if args.dab is not None:
+        if args.points is not None:
+            ap.error('--dab and --points are two different tests: pick one')
+        if args.surface is None or args.box_near is None:
+            ap.error('--dab needs --surface and --box-near (both read by the camera)')
+        for name in ('surface', 'box_near', 'pen'):
+            if not math.isfinite(getattr(args, name)):
+                ap.error(f'--{name.replace("_", "-")} must be finite')
     args.parsed_points = parse_points(args.points)
     return args
 
@@ -331,3 +352,255 @@ def summarize(results: list[TrialResult]) -> str:
     if repeats:
         lines.append('repeatability max spread: ' + '; '.join(repeats))
     return '\n'.join(lines)
+
+
+# ---------------------------------------------------------------- dab mode
+#
+# The camera cannot see the fingertip while it touches: the gripper hides it
+# from above. So the tip leaves the measurement behind (2026-12-09, Andres's
+# idea): inked fingertips, or a pen beside them, dab paper on a raised box in
+# front of the robot, and one photo after the arm leaves measures every dot on
+# the plane, where the deck calibration is at its best. x comes from the dot,
+# z from whether it marked at all.
+#
+# The box is an obstacle the plain planner does not know, so every 50 Hz tick
+# of every move, both ways (the unwind walks the moves backwards), is checked
+# against it: off target, the pen tip, fingertip and wrist stay
+# DAB_BOX_CLEAR_MM above the box top anywhere past its near edge; on the way
+# down and up, the pen tip stays over its target and stops DAB_PRESS_MM into
+# the surface. The press is never held (rule 3): the arm goes back up as soon
+# as the ramp arrives.
+DAB_HOVER_MM = 12.0
+DAB_PRESS_MM = 2.0
+DAB_BOX_CLEAR_MM = 8.0
+DAB_BOX_MARGIN_X_MM = 10.0
+DAB_TARGET_TOL_X_MM = 5.0
+DAB_PEN_MAX_MM = 30.0
+
+
+DAB_STEP_MM = 5.0
+DAB_MAX_STEP_RAD = 0.35
+
+
+@dataclass(frozen=True)
+class DabPlan:
+    index: int
+    x_mm: float
+    surface_z_mm: float
+    approach: tuple[dict[str, float], ...]     # straight-line steps, the last one is the hover
+    descent: tuple[dict[str, float], ...]      # straight down in steps, the last one is the touch
+
+    @property
+    def touch(self) -> dict[str, float]:
+        return self.descent[-1]
+
+    @property
+    def hover(self) -> dict[str, float]:
+        return self.approach[-1]
+
+
+def pen_tip_mm(q: tuple[float, float, float, float], dims: dict[str, float],
+               pen_mm: float) -> tuple[tuple[float, float], list[tuple[float, float]]]:
+    """The marking point, pen_mm past the fingertip along the tool, in mm,
+    and every joint point of the chain, in meters."""
+    pts, phi = fk(q, dims)
+    tx, tz = pts[-1]
+    p = pen_mm / 1000.0
+    return ((tx - p * math.sin(phi)) * 1000.0, (tz - p * math.cos(phi)) * 1000.0), pts
+
+
+def _ticks(q_start, q_end, side: str, rate_hz: float = 50.0):
+    """The 50 Hz minimum-jerk ticks the driver plays from q_start to q_end
+    (the same sampling check_trajectory_safety uses)."""
+    dt = 1.0 / rate_hz
+    motions, max_ticks = [], 10
+    for joint, start, end in zip(JOINTS, q_start, q_end):
+        spec = SERVO_MAP[f'{side}_arm_{joint}_joint']
+        m = JointMotion(spec.clamp(start), spec.max_rate)
+        m.set_target(spec.clamp(end))
+        motions.append(m)
+        t_s = 1.875 * abs(end - start) / spec.max_rate
+        max_ticks = max(max_ticks, int(math.ceil((t_s + 0.5) * rate_hz)))
+    for _ in range(max_ticks):
+        yield tuple(m.step(dt) for m in motions)
+
+
+def dab_pose_fault(q, dims, pen_mm: float, surface_z_mm: float, box_near_x_mm: float,
+                   target_x_mm: float | None = None) -> str | None:
+    """The box and the pen against one pose, or None. target_x_mm is None
+    while travelling, the dab's target while going down and up."""
+    (px, pz), pts = pen_tip_mm(q, dims, pen_mm)
+    if pz < MIN_CLEARANCE_Z_M * 1000.0 - 1e-6:
+        return f'pen tip {pz:.1f} mm above the plate, under the {MIN_CLEARANCE_Z_M * 1000:.0f} mm floor'
+    near = box_near_x_mm - DAB_BOX_MARGIN_X_MM
+    body = [('wrist', pts[3]), ('fingertip', pts[4])]
+    if target_x_mm is None:
+        points = [('pen tip', (px / 1000.0, pz / 1000.0))] + body
+        floor = surface_z_mm + DAB_BOX_CLEAR_MM
+    else:
+        if abs(px - target_x_mm) > DAB_TARGET_TOL_X_MM:
+            return f'pen tip x {px:.1f} mm strays from the target {target_x_mm:g} on the way down'
+        if pz < surface_z_mm - DAB_PRESS_MM - 0.5:
+            return f'pen tip {pz:.1f} mm, deeper than {DAB_PRESS_MM:g} mm into the surface'
+        points = body if pen_mm > 0 else []
+        floor = surface_z_mm + 1.0
+    for label, (x, z) in points:
+        if x * 1000.0 >= near and z * 1000.0 < floor - 1e-6:
+            return f'{label} at ({x * 1000:.1f}, {z * 1000:.1f}) mm inside the box zone'
+    return None
+
+
+def plan_dabs(side: str, xs_mm: list[float], surface_z_mm: float, pen_mm: float,
+              box_near_x_mm: float, dims: dict[str, float] | None = None,
+              phi_deg: float = 0.0, hover_mm: float = DAB_HOVER_MM,
+              press_mm: float = DAB_PRESS_MM, margin: float = 0.1) -> list[DabPlan]:
+    """The route of every dab, as straight lines in 5 mm steps, every move verified.
+
+    A single joint-space move from home to over the box swings the tip
+    forward before it rises (minimum-jerk per joint, each with its own
+    duration), straight into the box's edge. So the route is drawn in the
+    lane plane instead: straight up from the hanging tip to hover height,
+    across over the box to each target, down to dab and back up. Each step
+    is solved by IK and stays under DAB_MAX_STEP_RAD per joint, and every
+    step is checked both ways at 50 Hz: the unwind walks it backwards.
+    """
+    values = [surface_z_mm, pen_mm, box_near_x_mm, phi_deg, hover_mm, press_mm, *xs_mm]
+    if not xs_mm:
+        raise ValueError('at least one dab x is required')
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError('dab inputs must be finite')
+    if not 0.0 <= pen_mm <= DAB_PEN_MAX_MM:
+        raise ValueError(f'pen must stick out 0 .. {DAB_PEN_MAX_MM:g} mm past the fingertip')
+    if surface_z_mm < MIN_Z_MM:
+        raise ValueError(f'surface at {surface_z_mm:g} mm: below the {MIN_Z_MM:g} mm floor')
+    if not 0.0 < press_mm <= DAB_PRESS_MM:
+        raise ValueError(f'press must be 0 .. {DAB_PRESS_MM:g} mm')
+    if hover_mm < DAB_BOX_CLEAR_MM:
+        raise ValueError(f'hover must be at least {DAB_BOX_CLEAR_MM:g} mm')
+    for x in xs_mm:
+        if x < box_near_x_mm + 5.0:
+            raise ValueError(f'dab at x {x:g} is not on the box (near edge {box_near_x_mm:g} mm)')
+    if dims is None:
+        dims = load_dimensions()
+    phi = math.radians(phi_deg)
+
+    last = [None]                                  # the previous step, for IK continuity
+
+    def solve(x_mm, tip_z_mm):
+        # the fingertip target that puts the pen tip at (x_mm, tip_z_mm)
+        fx = x_mm + pen_mm * math.sin(phi)
+        fz = tip_z_mm + pen_mm * math.cos(phi)
+        pose = solve_pose((fx / 1000.0, fz / 1000.0), side, dims, phi_tool=phi, margin=margin,
+                          near=last[0])
+        if pose is None:
+            raise ValueError(f'dab route unreachable or unsafe at ({x_mm:.1f}, {tip_z_mm:.1f}) mm')
+        return pose
+
+    def line(p0, p1):
+        n = max(1, int(math.ceil(math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / DAB_STEP_MM)))
+        out = []
+        for i in range(1, n + 1):
+            pose = solve(p0[0] + (p1[0] - p0[0]) * i / n, p0[1] + (p1[1] - p0[1]) * i / n)
+            last[0] = _q4(side, pose)
+            out.append(pose)
+        return out
+
+    home_pose = arm_home(side)
+    last[0] = _q4(side, home_pose)
+    (hx, hz), _ = pen_tip_mm(_q4(side, home_pose), dims, pen_mm)
+    hover_z = surface_z_mm + hover_mm
+    # Up from the hanging tip, then forward and up to hover height just short
+    # of the box zone, then across. Rising straight to hover height first is
+    # worse: past z ~65 above the hanging tip the elbow must change branch.
+    edge_x = box_near_x_mm - DAB_BOX_MARGIN_X_MM
+    rise = (hx, hover_z - 5.0)
+    plans = []
+    here = None
+    for idx, x in enumerate(xs_mm, start=1):
+        if here is None:
+            route = line((hx, hz), rise)
+            if edge_x > hx:
+                route += line(rise, (edge_x, hover_z))
+                route += line((edge_x, hover_z), (x, hover_z))
+            else:
+                route += line(rise, (x, hover_z))
+        else:
+            route = line(here, (x, hover_z))
+        descent = line((x, hover_z), (x, surface_z_mm - press_mm))
+        last[0] = _q4(side, route[-1])            # the arm climbs back to the hover
+        plans.append(DabPlan(idx, x, surface_z_mm, tuple(route), tuple(descent)))
+        here = (x, hover_z)
+
+    # every move, as the runner plays it and as the unwind plays it back
+    moves = []
+    prev = _q4(side, home_pose)
+    for t in plans:
+        for pose in t.approach:
+            q = _q4(side, pose)
+            moves.append((f'approach to dab {t.index}', prev, q, None))
+            prev = q
+        down = prev
+        for pose in t.descent:
+            q = _q4(side, pose)
+            moves.append((f'dab {t.index}', down, q, t.x_mm))
+            down = q
+    for label, a, b, target in moves:
+        jump = max(abs(u - v) for u, v in zip(a, b))
+        if jump > DAB_MAX_STEP_RAD:
+            raise ValueError(f'{label}: a joint jumps {jump:.2f} rad in one step (IK branch change)')
+        for direction, q0, q1 in (('', a, b), (' (backwards)', b, a)):
+            fault = check_trajectory_safety(q0, q1, side, dims)
+            if fault is None:
+                for tick, q in enumerate(_ticks(q0, q1, side), start=1):
+                    fault = dab_pose_fault(q, dims, pen_mm, surface_z_mm, box_near_x_mm, target)
+                    if fault is not None:
+                        fault = f'tick {tick} ({tick / 50.0:.2f} s): {fault}'
+                        break
+            if fault is not None:
+                raise ValueError(f'unsafe move, {label}{direction}: {fault}')
+    return plans
+
+
+def run_dabs(plans: list[DabPlan], side: str, publish, sleep, ask, out,
+             dwell: float | None = None) -> int:
+    """Hover over each target, dab, come back up; home at the end or on abort.
+    Returns how many dabs were made."""
+    home = arm_home(side)
+    walked: list[dict[str, float]] = [home]
+    done = 0
+
+    def go(pose, extra=0.3):
+        wait = dwell if dwell is not None else max(0.5, settle_time_s(pose, walked[-1]) + extra)
+        walked.append(pose)                        # before publishing: an interrupt still unwinds
+        publish(pose)
+        sleep(wait)
+
+    try:
+        total = len(plans)
+        for t in plans:
+            ans = ask(f'[{t.index}/{total}] {side}: hover over x {t.x_mm:+.1f} mm. ENTER to move, q to abort: ')
+            if ans.strip().lower() in ('q', 'quit'):
+                break
+            for pose in t.approach:
+                go(pose, extra=0.1)
+            ans = ask(f'  over the target. ENTER to dab ({DAB_PRESS_MM:g} mm in, straight back up), '
+                      f's to skip, q to abort: ')
+            a = ans.strip().lower()
+            if a in ('q', 'quit'):
+                break
+            if a in ('s', 'skip'):
+                continue
+            for pose in t.descent[:-1]:
+                go(pose, extra=0.05)
+            go(t.touch, extra=0.15)                # the press is never held: straight back up
+            for pose in list(reversed(t.descent[:-1])) + [t.hover]:
+                go(pose, extra=0.05)
+            del walked[-2 * len(t.descent):]       # back over the target: unwind from here
+            done += 1
+            out(f'  dab {t.index} done.')
+    except (EOFError, KeyboardInterrupt):
+        out('\ninterrupted, returning arm home...')
+        raise
+    finally:
+        _unwind_home(home, walked, publish, sleep, out, dwell)
+    return done

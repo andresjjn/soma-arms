@@ -1308,3 +1308,24 @@ stripped). The arms do not move in it; the voice has no way to them.
   as the cube corners gave (69.0 to 69.8). A ruler reading of one cell,
   "12 mm", was 11.7: small things measured by hand were the weak link all
   day.
+- The marker on the gripper works (0.35 px once the card was backed and
+  flat) but the card is fragile, and Andres proposed the better test: touch
+  a point on a plane in front of the robot and let the camera read it
+  there. The gripper hides its own tip from above while touching, so the
+  tip leaves the measurement behind: the dab mode of the touch test
+  (`--dab x ... --surface z --box-near x`) dabs inked fingertips on paper
+  on a raised box, and `scripts/dot_locate.py` reads the box (an ArUco
+  lying on it) and then the dots, by their rays cut at the paper's height.
+  Planning it showed three things: (1) the plate is out of reach in front
+  (the hanging tip is 40 mm over it and rises going forward), hence the
+  box; (2) the right arm's vertical-tool zone is narrow (z 45 to 70 at x up
+  to 80, model limits), the left reaches much more, so the dab test runs on
+  the left; (3) one joint-space move from home swings the tip forward
+  before it rises, straight into the box, and rising straight past
+  z ~65 forces an elbow branch change. The route is therefore drawn in the
+  lane plane in 5 mm steps (IK seeded by the previous step, new `near`
+  argument of `solve_pose`), up, forward and up, across, down; every step
+  checked both ways at 50 Hz against the box; the press is 2 mm and never
+  held. Feasible on the left for a paper 52 to 60 mm over the plate.
+  The model's hanging tip (28.7, 36.8) against the plumb and ruler
+  (23, 40): 5.7 mm and 3.2 mm.

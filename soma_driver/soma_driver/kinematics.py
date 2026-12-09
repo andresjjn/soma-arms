@@ -284,8 +284,14 @@ def solve_pose(target: tuple[float, float], side: str,
                yaw_step_deg: float = 0.5,
                min_z_m: float = MIN_CLEARANCE_Z_M,
                max_torque_kgcm: float = MAX_BASE_TORQUE_KGCM,
-               min_elbow_rad: float = ELBOW_CURL_FLOOR_RAD) -> dict[str, float] | None:
-    """Solve planar IK with safety checks and return 6-joint targets, or None."""
+               min_elbow_rad: float = ELBOW_CURL_FLOOR_RAD,
+               near: tuple[float, float, float, float] | None = None) -> dict[str, float] | None:
+    """Solve planar IK with safety checks and return 6-joint targets, or None.
+
+    Among the valid branches it keeps the least bent one, or, given `near`
+    (command-frame angles of the previous step), the closest to it: a path
+    drawn in small steps then never hops between yaw choices or elbow
+    branches from one step to the next."""
     if side not in SIDES:
         raise ValueError(f'unknown side {side!r}: expected one of {SIDES}')
     if not (all(math.isfinite(v) for v in target)
@@ -313,7 +319,10 @@ def solve_pose(target: tuple[float, float], side: str,
                 min_elbow_rad=min_elbow_rad,
             ) is not None:
                 continue
-            cost = sum(abs(v) for v in q_model)
+            if near is None:
+                cost = sum(abs(v) for v in q_model)
+            else:
+                cost = sum(abs(v - n) for v, n in zip(q_cmd, near))
             if best is None or cost < best_cost:
                 best, best_cost = q_cmd, cost
 

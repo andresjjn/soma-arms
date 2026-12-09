@@ -122,7 +122,7 @@ soma_driver/          PCA9685 driver
   soma_driver/kinematics.py        planar 4R FK/IK, pose and 50 Hz trajectory safety checks, pure
   soma_driver/homography.py        pixel-to-deck homography (normalized DLT) and lane-to-IK bridge, pure
   soma_driver/touch_test.py        the v0.3 lane touch test, pure: safety-checked plan and CSV log
-  soma_driver/touch_test_cli.py    ros2 run soma_driver soma_touch_test --arm A [--points x,z ...]
+  soma_driver/touch_test_cli.py    ros2 run soma_driver soma_touch_test --arm A [--points x,z ... | --dab x ...]
   soma_driver/limp.py              which arm may hang with its signal cut (limp_arm), pure
   soma_driver/ina3221.py           power monitor, read-only, no gates needed
   test/                            the safety test suite
@@ -148,6 +148,7 @@ scripts/              smoke_test.sh, check_model_driver_sync.py,
                       deck_calibrate.py (column camera against a dot grid on the deck: homography and pose, read-only)
                       tip_locate.py (the fingertip from the column camera: x and y by ray, z by ruler, read-only)
                       marker_pose.py (the gripper from an ArUco on it: full pose from the camera alone, read-only)
+                      dot_locate.py (the dab test read by the camera: the box, then the ink dots on it, read-only)
 ```
 
 Packages that arrive with their milestone, and not before: `soma_agent`
@@ -189,7 +190,7 @@ you if you forgot.
 ## The tests are the specification
 
 24 tests came over from the bench driver, and the suite has grown since
-(843 passing plus 12 skipped as of 2026-12-09 on a machine without ROS
+(857 passing plus 12 skipped as of 2026-12-09 on a machine without ROS
 or the mujoco wheel; the skipped ones need `rclpy`, which the ROS
 job of CI has, or xacro or mujoco, which the unit job installs). They encode every hardware contract. If a
 change breaks one, the change is wrong until proven otherwise. Never edit a

@@ -20,8 +20,8 @@ from sensor_msgs.msg import JointState
 
 from .player import fresh_input
 from .sign_check import not_at_zero
-from .touch_test import (UnwindInterrupted, arm_home, parse_cli, plan_trials, run_trials,
-                         summarize, write_csv)
+from .touch_test import (UnwindInterrupted, arm_home, parse_cli, plan_dabs, plan_trials,
+                         run_dabs, run_trials, summarize, write_csv)
 
 READY_TIMEOUT_S = 5.0
 
@@ -63,7 +63,11 @@ class TouchTestNode(Node):
 def main() -> None:
     options = parse_cli(sys.argv[1:])
     try:
-        trials = plan_trials(options.arm, options.parsed_points, phi_deg=options.tilt)
+        if options.dab is not None:
+            trials = plan_dabs(options.arm, options.dab, options.surface, options.pen,
+                               options.box_near, phi_deg=options.tilt)
+        else:
+            trials = plan_trials(options.arm, options.parsed_points, phi_deg=options.tilt)
     except ValueError as exc:
         print(f'REFUSED, nothing was commanded: {exc}')
         sys.exit(2)
@@ -87,6 +91,11 @@ def main() -> None:
             print(f'REFUSED, nothing was commanded: {problem}')
             sys.exit(2)
         walking = True
+        if options.dab is not None:
+            dabs = run_dabs(trials, options.arm, node.publish_pose, time.sleep,
+                            fresh_input, print, dwell=options.dwell)
+            print(f'\n{dabs} dab(s) made. Now measure the dots: scripts/dot_locate.py on the host.')
+            return
         results = run_trials(
             trials, options.arm, node.publish_pose, time.sleep,
             fresh_input, print, dwell=options.dwell)
