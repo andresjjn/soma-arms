@@ -93,7 +93,8 @@ def main() -> None:
         walking = True
         if options.dab is not None:
             dabs = run_dabs(trials, options.arm, node.publish_pose, time.sleep,
-                            fresh_input, print, dwell=options.dwell)
+                            fresh_input, print, dwell=options.dwell, step=options.step,
+                            pen_mm=options.pen)
             print(f'\n{dabs} dab(s) made. Now measure the dots: scripts/dot_locate.py on the host.')
             return
         results = run_trials(

@@ -166,3 +166,16 @@ def test_the_cli_wants_both_camera_numbers():
         parse_cli(['--dab', '65', '--surface', '55'])
     with pytest.raises(SystemExit):
         parse_cli(['--dab', '65', '--surface', '55', '--box-near', '55', '--points', '60,60'])
+
+
+def test_step_mode_asks_before_every_route_step_and_can_stop_anywhere(plans, dims):
+    n = len(plans[0].approach)
+    bench = Bench([''] * 3 + ['q'])                # move, two steps, then stop at the third
+    assert run_dabs(plans, 'left', bench.publish, bench.sleep, bench.ask, lambda m: None,
+                    step=True, dims=dims) == 0
+    asks = [e[1] for e in bench.log if e[0] == 'ask']
+    assert sum('the model puts the tip' in a for a in asks) == 3 and n > 3
+    walked = bench.poses()
+    assert walked[:2] == list(plans[0].approach[:2])
+    assert walked[-1] == arm_home('left')
+    assert plans[0].approach[2] not in walked

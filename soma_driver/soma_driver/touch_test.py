@@ -112,10 +112,12 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                     help='dab mode: top of the paper on the box, mm over the plate (from the camera)')
     ap.add_argument('--box-near', type=float, default=None,
                     help='dab mode: x in mm of the box edge facing the robot (from the camera)')
+    ap.add_argument('--step', action='store_true',
+                    help='dab mode: ENTER before every route step, with where the model puts the tip')
     ap.add_argument('--pen', type=float, default=0.0,
                     help='dab mode: mm a pen sticks out past the fingertips (default 0: inked fingertips)')
     known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv',
-                   '--dab', '--surface', '--box-near', '--pen'}
+                   '--dab', '--surface', '--box-near', '--pen', '--step'}
     raw_points: list[str] = []
     filtered: list[str] = []
     i = 0
@@ -562,9 +564,15 @@ def plan_dabs(side: str, xs_mm: list[float], surface_z_mm: float, pen_mm: float,
 
 
 def run_dabs(plans: list[DabPlan], side: str, publish, sleep, ask, out,
-             dwell: float | None = None) -> int:
+             dwell: float | None = None, step: bool = False,
+             dims: dict[str, float] | None = None, pen_mm: float = 0.0) -> int:
     """Hover over each target, dab, come back up; home at the end or on abort.
+    With step, every route step waits for ENTER and first prints where the
+    model puts the tip, so the first step where the metal parts from the
+    model is the one to stop at (2026-12-09: the left arm left the route).
     Returns how many dabs were made."""
+    if step and dims is None:
+        dims = load_dimensions()
     home = arm_home(side)
     walked: list[dict[str, float]] = [home]
     done = 0
@@ -581,7 +589,15 @@ def run_dabs(plans: list[DabPlan], side: str, publish, sleep, ask, out,
             ans = ask(f'[{t.index}/{total}] {side}: hover over x {t.x_mm:+.1f} mm. ENTER to move, q to abort: ')
             if ans.strip().lower() in ('q', 'quit'):
                 break
-            for pose in t.approach:
+            for k, pose in enumerate(t.approach, start=1):
+                if step:
+                    (x, z), _ = pen_tip_mm(_q4(side, pose), dims, pen_mm)
+                    q = _q4(side, pose)
+                    a = ask(f'  step {k}/{len(t.approach)}: the model puts the tip at x {x:.0f}, '
+                            f'z {z:.0f} mm (joints {", ".join(f"{v:+.2f}" for v in q)}). '
+                            f'ENTER, q to abort: ').strip().lower()
+                    if a in ('q', 'quit'):
+                        return done
                 go(pose, extra=0.1)
             ans = ask(f'  over the target. ENTER to dab ({DAB_PRESS_MM:g} mm in, straight back up), '
                       f's to skip, q to abort: ')

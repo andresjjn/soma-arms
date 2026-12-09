@@ -1329,3 +1329,17 @@ stripped). The arms do not move in it; the voice has no way to them.
   held. Feasible on the left for a paper 52 to 60 mm over the plate.
   The model's hanging tip (28.7, 36.8) against the plumb and ruler
   (23, 40): 5.7 mm and 3.2 mm.
+- The left arm's first dab rehearsal left the route (safety.md row of
+  this date): Andres stopped it at approach step 9 of 14, where the model
+  puts the tip 41 mm forward and 69 mm high with the tool vertical, and
+  the arm stood stretched out at shoulder height with the gripper about
+  horizontal. The left sign check right after passed all six joints, so no
+  joint is reversed at 0.25 rad. The route asks larger, mutually
+  compensating angles than anything the left arm has done (yaw -0.95
+  forward against shoulder +0.43 and elbow +0.73 back, to lift the tip
+  28 mm); the right arm reached (60, 60) the same morning with yaw -0.61
+  and elbow 0.37. `--step` was added to the dab mode: ENTER before every
+  route step, with where the model puts the tip, to find the step where
+  the metal and the model part. Also noted: after `home` the left arm
+  oscillated at zero until disarmed (the gear play the joint probe
+  measured, 3 to 8 deg at the bases).
