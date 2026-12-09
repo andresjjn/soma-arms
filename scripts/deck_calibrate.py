@@ -202,6 +202,46 @@ def drift(saved_dots, indices, dots):
     return best[1]
 
 
+# The raised plane (2026-12-09): the 10 cm ArUco cube from the Alpha 1S
+# project (cubo_armable_10cm_A4.pdf, DICT_4X4_50, ids 7 to 10 on four
+# faces, markers about 70 mm), lying with a marker face up on the sheet.
+# A planar target seen from almost straight above leaves the camera's
+# horizontal position loose (18 mm sd here) and that error grows with
+# height: 4.8 mm (95 %) at the marker's height on the gripper. Points at a
+# second height break the ambiguity: simulated, two cube placements bring
+# it to 0.3 mm placed exactly and 1.4 mm placed to 1 mm.
+CUBE_IDS = (7, 8, 9, 10)
+CUBE_CORNER_DOT = {'left': (2, 1), 'right': (3, 1)}   # grid index under the cube's inner corner
+
+
+def cube_marker_corners(corner_xy, side, cube_mm, marker_mm):
+    """Deck (x, y) of the up marker's four corners, for a cube whose inner
+    corner (nearest the robot, toward the center line) sits on corner_xy,
+    edges along the grid, the cube reaching forward and outboard."""
+    if side not in CUBE_CORNER_DOT:
+        raise ValueError(f'side must be left or right, got {side!r}')
+    if not 0 < marker_mm < cube_mm:
+        raise ValueError('the marker must be smaller than the cube face')
+    out = 1.0 if side == 'left' else -1.0          # outboard is +y on the left
+    cx, cy = corner_xy[0] + cube_mm / 2.0, corner_xy[1] + out * cube_mm / 2.0
+    h = marker_mm / 2.0
+    return [(cx - h, cy - h), (cx - h, cy + h), (cx + h, cy + h), (cx + h, cy - h)]
+
+
+def match_corners(predicted_px, detected_px, max_px):
+    """Pair each predicted corner with its nearest detected one; refuse a
+    pairing farther than max_px or one that takes a corner twice."""
+    pairs, used = [], set()
+    for p in predicted_px:
+        j = min(range(len(detected_px)), key=lambda k: math.dist(p, detected_px[k]))
+        if j in used or math.dist(p, detected_px[j]) > max_px:
+            raise ValueError(f'a marker corner is {math.dist(p, detected_px[j]):.0f} px from where '
+                             f'the cube should put it: is the cube on the right dot, square to the grid?')
+        used.add(j)
+        pairs.append(detected_px[j])
+    return pairs
+
+
 def leave_one_out(image_pts, deck_pts, fit):
     """Each dot's error (mm) when the fit is made without it."""
     errors = []
@@ -331,10 +371,97 @@ def camera_pose(image_pts, deck_pts, plane_z_mm, lens):
             [[float(v) for v in row] for row in r], [float(v) for v in tvec.ravel()])
 
 
+def detect_markers(frame):
+    """{id: four (u, v) corners} of DICT_4X4_50 markers, subpixel."""
+    import cv2
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), params)
+    corners, ids, _ = det.detectMarkers(gray)
+    if ids is None:
+        return {}
+    return {int(i): [(float(u), float(v)) for u, v in c.reshape(4, 2)] for i, c in zip(ids.ravel(), corners)}
+
+
+def add_cube(args) -> int:
+    import glob
+    import cv2
+    import numpy as np
+    path = args.calibration or sorted(glob.glob(os.path.join(REPO, 'calibration', 'deck_*.json')))[-1]
+    with open(path) as f:
+        rec = json.load(f)
+    plate = float(rec['inputs']['plate'])
+    lens = (tuple(rec['lens_raw_1080p']['fxfycxcy']), rec['lens_raw_1080p']['dist'])
+    frame, _, _ = capture()
+    markers = {i: c for i, c in detect_markers(frame).items() if i in CUBE_IDS}
+    if len(markers) != 1:
+        print(f'cube markers in view: {sorted(markers)}; exactly one face up is needed')
+        return 1
+    (mid, detected), = markers.items()
+    by_grid = {tuple(d['grid']): d['deck_mm'] for d in rec['dots']}
+    deck4 = cube_marker_corners(by_grid[CUBE_CORNER_DOT[args.cube]], args.cube,
+                                100.0, args.marker_side)
+    z = args.cube_height - plate
+    r_old, t_old = np.array(rec['pose']['R']), np.array(rec['pose']['t_mm'])
+    (fx, fy, cx, cy), _ = lens
+
+    def to_px(p, r, t):
+        c = r @ np.array(p, float) + t
+        return fy * c[0] / c[2] + cy, fx * c[1] / c[2] + (1919 - cx)
+    predicted = [to_px((x, y, z), r_old, t_old) for x, y in deck4]
+    matched = match_corners(predicted, detected, max_px=40.0)
+    rec['raised'] = [r for r in rec.get('raised', []) if r['side'] != args.cube] + [{
+        'side': args.cube, 'id': mid, 'z_mm': z, 'px': [list(p) for p in matched],
+        'deck_mm': [list(p) for p in deck4], 'cube_height_mm': args.cube_height,
+        'marker_side_mm': args.marker_side}]
+    img = [tuple(d['px']) for d in rec['dots']]
+    obj = [(d['deck_mm'][0], d['deck_mm'][1], -plate) for d in rec['dots']]
+    for r in rec['raised']:
+        img += [tuple(p) for p in r['px']]
+        obj += [(x, y, r['z_mm']) for x, y in r['deck_mm']]
+    rays = np.array(normalized_upright(img, lens), dtype=np.float64)
+    ok, rv, tv = cv2.solvePnP(np.array(obj, dtype=np.float64), rays, np.eye(3), None)
+    r_new, _ = cv2.Rodrigues(rv)
+    t_new = tv.ravel()
+    proj, _ = cv2.projectPoints(np.array(obj, dtype=np.float64), rv, tv, np.eye(3), None)
+    resid = fx * np.hypot(*(proj.reshape(-1, 2) - rays).T)
+    center = -r_new.T @ t_new
+    print(f'marker id {mid} on the {args.cube} side, {len(rec["raised"])} raised placement(s) on record')
+    print(f'reprojection: dots {resid[:len(rec["dots"])].mean():.2f} px, '
+          f'cube corners {resid[len(rec["dots"]):].mean():.2f} px (max {resid[len(rec["dots"]):].max():.2f})')
+    print(f'camera: x {center[0]:+.1f} y {center[1]:+.1f} mm, {center[2] + plate:.0f} mm over the wood '
+          f'(was x {rec["camera_mm"]["x"]:+.1f} y {rec["camera_mm"]["y"]:+.1f})')
+    for p in ((70.0, 85.0, 110.0), (70.0, -85.0, 110.0), (70.0, 85.0, 60.0)):
+        c = r_old @ np.array(p) + t_old
+        x, y = ray_to_plane(r_new.tolist(), t_new.tolist(), c[0] / c[2], c[1] / c[2], p[2])
+        print(f'  the pixel that read {p[:2]} at z {p[2]:g} now reads ({x:.1f}, {y:.1f}): '
+              f'{math.dist((x, y), p[:2]):.1f} mm of correction')
+    if not args.save:
+        print('not saved (add --save)')
+        return 0
+    rec['pose']['R'] = r_new.tolist()
+    rec['pose']['t_mm'] = t_new.tolist()
+    rec['camera_mm'] = {'x': round(float(center[0]), 1), 'y': round(float(center[1]), 1),
+                        'over_wood': round(float(center[2] + plate), 1),
+                        'reprojection_px': round(float(resid.mean()), 2)}
+    rec['pose']['solved_with'] = 'wood dots plus raised cube markers'
+    with open(path, 'w') as f:
+        json.dump(rec, f, indent=1)
+        f.write('\n')
+    print(f'saved: {path}')
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--check', metavar='JSON', default=None,
                     help='only compare the dots against this saved calibration: did the camera move?')
+    ap.add_argument('--cube', choices=('left', 'right'), default=None,
+                    help='add the ArUco cube on this side as a raised plane to the saved calibration')
+    ap.add_argument('--cube-height', type=float, default=None, help='cube top over the wood, mm')
+    ap.add_argument('--marker-side', type=float, default=None, help="the up marker's black square, mm")
+    ap.add_argument('--calibration', default=None, help='for --cube: default the newest deck_*.json')
     ap.add_argument('--spacing', type=float, help='mm between dots')
     ap.add_argument('--fwd-left', type=float,
                     help='mm forward from the axis-mark line to the left end dot of row 0')
@@ -344,6 +471,10 @@ def main(argv=None) -> int:
     ap.add_argument('--lens-height', type=float, default=None, help='E: lens over the wood, mm')
     ap.add_argument('--save', action='store_true', help='write calibration/deck_<date>.json')
     args = ap.parse_args(argv)
+    if args.cube is not None:
+        if None in (args.cube_height, args.marker_side):
+            ap.error('--cube needs --cube-height and --marker-side')
+        return add_cube(args)
     if args.check is None and None in (args.spacing, args.fwd_left, args.fwd_right, args.plate):
         ap.error('--spacing, --fwd-left, --fwd-right and --plate are needed to calibrate')
 

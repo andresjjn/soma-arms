@@ -144,3 +144,22 @@ def test_drift_survives_a_missed_corner_dot():
     out = dc.drift(_saved(idx, dots), dc.index_grid(now), now)
     assert len(out) == len(keep)
     assert max(m for m, _, _ in out) == pytest.approx(0.0)
+
+
+def test_the_cube_marker_sits_centered_on_the_cube_reaching_outboard():
+    left = dc.cube_marker_corners((115.0, 20.0), 'left', 100.0, 70.0)
+    assert sorted(left) == pytest.approx(sorted([(130.0, 35.0), (130.0, 105.0), (200.0, 105.0), (200.0, 35.0)]))
+    right = dc.cube_marker_corners((115.0, -20.0), 'right', 100.0, 70.0)
+    assert sorted(right) == pytest.approx(sorted([(130.0, -105.0), (130.0, -35.0), (200.0, -35.0), (200.0, -105.0)]))
+    with pytest.raises(ValueError):
+        dc.cube_marker_corners((0.0, 0.0), 'middle', 100.0, 70.0)
+    with pytest.raises(ValueError):
+        dc.cube_marker_corners((0.0, 0.0), 'left', 100.0, 120.0)
+
+
+def test_corners_are_matched_by_place_and_a_far_one_is_refused():
+    pred = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
+    det = [(101.0, 99.0), (1.0, -1.0), (-1.0, 101.0), (99.0, 1.0)]       # rotated order
+    assert dc.match_corners(pred, det, 10.0) == [det[1], det[3], det[0], det[2]]
+    with pytest.raises(ValueError, match='right dot'):
+        dc.match_corners(pred, [(p[0] + 50.0, p[1]) for p in det], 10.0)
