@@ -48,3 +48,31 @@ def test_the_offset_leans_with_the_tool():
     assert tip[1] == pytest.approx(0.0)
     assert tip[2] == pytest.approx(50.0 * math.sin(lean) - 100.0 * math.cos(lean))
     assert math.dist(tip, (0.0, 0.0, 0.0)) == pytest.approx(math.hypot(50.0, 100.0))
+
+
+def _rot_y(deg):
+    a = math.radians(deg)
+    return [[math.cos(a), 0.0, math.sin(a)], [0.0, 1.0, 0.0], [-math.sin(a), 0.0, math.cos(a)]]
+
+
+def test_the_rest_reference_round_trips():
+    r, c, tip = _rot_y(-14.0), (73.3, -92.0, 117.0), (23.0, -92.0, 10.0)
+    d = mp.offset_in_marker(r, c, tip)
+    assert mp.tip_from_offset(r, c, d) == pytest.approx(tip)
+
+
+def test_a_card_mounted_crooked_does_not_bias_the_tip():
+    # the card leans 14 deg on its mount: a pure translation of the arm
+    # moves the tip exactly as much as the marker, whatever the lean
+    r = _rot_y(-14.0)
+    d = mp.offset_in_marker(r, (73.0, -92.0, 117.0), (23.0, -92.0, 10.0))
+    tip = mp.tip_from_offset(r, (73.0 + 40.0, -92.0, 117.0 + 50.0), d)
+    assert tip == pytest.approx((63.0, -92.0, 60.0))
+
+
+def test_a_turned_tool_turns_the_offset():
+    d = mp.offset_in_marker(_rot_y(0.0), (0.0, 0.0, 0.0), (-50.0, 0.0, -100.0))
+    tip = mp.tip_from_offset(_rot_y(10.0), (0.0, 0.0, 0.0), d)
+    assert tip == pytest.approx(mp.tip_below((0.0, 0.0, 0.0),
+                                             (math.sin(math.radians(10.0)), 0.0, math.cos(math.radians(10.0))),
+                                             100.0, back_mm=50.0))

@@ -38,6 +38,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = '/tmp/soma_cam/marker_pose.csv'
+REST = '/tmp/soma_cam/marker_rest.json'
 
 
 # ---------------------------------------------------------------- pure
@@ -90,10 +91,23 @@ def tilt_components_deg(normal_up):
     return math.degrees(math.atan2(nx, nz)), math.degrees(math.atan2(ny, nz))
 
 
+def offset_in_marker(r_rest, c_rest, tip_rest):
+    """The fingertip in the marker's own frame, from one pose where both are
+    known: d = R_rest^T (tip_rest - c_rest). Rigid, so it holds at every pose."""
+    v = [t - c for t, c in zip(tip_rest, c_rest)]
+    return tuple(sum(r_rest[i][j] * v[i] for i in range(3)) for j in range(3))
+
+
+def tip_from_offset(r_now, c_now, d):
+    """The fingertip at a new pose: c_now + R_now d."""
+    return tuple(c_now[i] + sum(r_now[i][j] * d[j] for j in range(3)) for i in range(3))
+
+
 # ---------------------------------------------------------- camera side
 
 def marker_in_robot(corners_px, side_mm, cal, lens):
-    """(center xyz, normal_up xyz, reprojection px) of one marker, robot frame."""
+    """(center, normal_up, reprojection px, rotation) of one marker, robot frame.
+    rotation is the 3x3 matrix whose columns are the marker's axes."""
     import cv2
     import numpy as np
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -112,7 +126,8 @@ def marker_in_robot(corners_px, side_mm, cal, lens):
     normal = r.T @ rm[:, 2]                      # ArUco z points out of the face, at the camera
     if normal[2] < 0:
         normal = -normal
-    return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj
+    rot = (r.T @ rm).tolist()
+    return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj, rot
 
 
 def main(argv=None) -> int:
@@ -129,8 +144,13 @@ def main(argv=None) -> int:
                     help='mm from the marker center back toward the robot to the fingers, tool vertical')
     ap.add_argument('--tip-left', type=float, default=0.0,
                     help='mm from the marker center toward +y (robot left) to the fingers, tool vertical')
+    ap.add_argument('--save-rest', default=None, metavar='X,Z',
+                    help='arm hanging, disarmed: the fingertip x (plumb) and z over the plate now; '
+                         'stores the tip in the marker frame for every later reading')
+    ap.add_argument('--frames', type=int, default=None, help='frames averaged (default 1, 3 with --save-rest)')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
     args = ap.parse_args(argv)
+    frames = args.frames or (3 if args.save_rest else 1)
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from deck_calibrate import capture, detect_markers
@@ -140,19 +160,40 @@ def main(argv=None) -> int:
         cal = json.load(f)
     lens = (tuple(cal['lens_raw_1080p']['fxfycxcy']), cal['lens_raw_1080p']['dist'])
 
-    frame, _, _ = capture(seconds=1.0)
-    found = detect_markers(frame)
-    if args.marker_id not in found:
-        print(f'marker {args.marker_id} not in view (seen: {sorted(found) or "none"})')
-        return 1
-    corners = found[args.marker_id]
-    center, normal, reproj = marker_in_robot(corners, args.marker_mm, cal, lens)
+    seen = []
+    for _ in range(frames):
+        frame, _, _ = capture(seconds=1.0)
+        found = detect_markers(frame)
+        if args.marker_id not in found:
+            print(f'marker {args.marker_id} not in view (seen: {sorted(found) or "none"})')
+            return 1
+        seen.append(found[args.marker_id])
+    corners = [tuple(sum(c[k][a] for c in seen) / len(seen) for a in range(2)) for k in range(4)]
+    center, normal, reproj, rot = marker_in_robot(corners, args.marker_mm, cal, lens)
     fwd, left = tilt_components_deg(normal)
     side_px = sum(math.dist(corners[i], corners[(i + 1) % 4]) for i in range(4)) / 4.0
     print(f'marker {args.marker_id}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm '
           f'(z over the plate; {side_px:.0f} px across, reprojection {reproj:.2f} px)')
     print(f'face tilt: {fwd:+.1f} deg forward, {left:+.1f} deg left')
     tip = None
+    if args.save_rest:
+        tx, tz = (float(v) for v in args.save_rest.split(','))
+        d = offset_in_marker(rot, center, (tx, center[1], tz))   # y: the card is over the fingers
+        os.makedirs(os.path.dirname(REST), exist_ok=True)
+        with open(REST, 'w') as f:
+            json.dump({'marker_id': args.marker_id, 'tip_in_marker_mm': d, 'rest_center_mm': center,
+                       'rest_tip_mm': [tx, center[1], tz], 'reproj_px': reproj,
+                       'time': time.strftime('%Y-%m-%d %H:%M:%S')}, f, indent=1)
+        print(f'rest saved: tip at x {tx:+.1f} z {tz:+.1f}; in the marker frame '
+              f'({d[0]:+.1f}, {d[1]:+.1f}, {d[2]:+.1f}) mm -> {REST}')
+    elif args.above_tip is None and os.path.exists(REST):
+        with open(REST) as f:
+            rest = json.load(f)
+        if rest['marker_id'] == args.marker_id:
+            tip = tip_from_offset(rot, center, rest['tip_in_marker_mm'])
+            print(f'fingertip (rest reference of {rest["time"]}): '
+                  f'x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
+            print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
     if args.above_tip is not None:
         tip = tip_below(center, normal, args.above_tip, args.tip_back, args.tip_left)
         print(f'fingertip: x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
