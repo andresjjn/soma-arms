@@ -1284,3 +1284,15 @@ stripped). The arms do not move in it; the voice has no way to them.
   view (x >= 55). The cell's pockets follow the same rule when the deck is
   drawn: in front, where the camera sees, at the lane y the camera
   measures.
+- The camera pose from one planar target seen from above is loose
+  horizontally (18 mm sd on the camera, simulated), and the error grows
+  with height: up to 4.8 mm (95 %) at a marker on the gripper. Fixed with
+  a second height: the 10 cm ArUco cube from the Alpha 1S project
+  (DICT_4X4_50, 70 mm markers; this one stands 105 mm), lying on the
+  sheet with its inner corner on a dot, `deck_calibrate.py --cube`. The
+  cube's turn on the sheet (3.1 deg by hand) is read from the image, its
+  place from the dot. One placement, on the right: dots 0.79 px, cube
+  corners 0.82 px, camera at x +98 y +4 mm, 923 mm over the wood; the
+  readings at the marker's height moved about 2 mm. Simulated for one
+  placement: under 1 mm (95 %). Andres's call, and the rule from here:
+  operational, not perfect; the left placement was skipped.
