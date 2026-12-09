@@ -7,7 +7,8 @@ IMU: no driver, no gate, no servo. Stop scripts/aim_view.py first (one
 process per camera).
 
     python3 scripts/deck_calibrate.py --spacing 40 \\
-        --fwd-left BL --fwd-right BR --plate D --lens-height E
+        --fwd-left BL --fwd-right BR --plate D --lens-height E [--save]
+    python3 scripts/deck_calibrate.py --check calibration/deck_2026-12-09.json
 
 The grid (2026-12-09): a notebook sheet on the wood in front of the
 plate, black dots on the grid crossings every --spacing mm, rows parallel
@@ -153,6 +154,33 @@ def deck_points(indices, spacing, fwd_left, fwd_right):
     return pts
 
 
+def drift(saved_dots, indices, dots):
+    """How far the dots moved against a saved calibration, matched by grid
+    index: a list of (shift in px, the saved deck mm, the dot now). A dot
+    missed on either side renumbers the grid, so the index offset is the
+    one (within two columns and rows) that puts the dots closest to where
+    they were."""
+    saved = {tuple(d['grid']): d for d in saved_dots}
+    now = dict(zip(indices, dots))
+    best = None
+    for dc_ in range(-2, 3):
+        for dr in range(-2, 3):
+            out = []
+            for (c, r), (u, v) in now.items():
+                d = saved.get((c + dc_, r + dr))
+                if d is not None:
+                    out.append((math.hypot(u - d['px'][0], v - d['px'][1]),
+                                tuple(d['deck_mm']), (u, v)))
+            if len(out) < 4:
+                continue
+            score = sorted(m for m, _, _ in out)[len(out) // 2]
+            if best is None or score < best[0]:
+                best = (score, out)
+    if best is None:
+        raise ValueError('fewer than 4 dots match the saved grid')
+    return best[1]
+
+
 def leave_one_out(image_pts, deck_pts, fit):
     """Each dot's error (mm) when the fit is made without it."""
     errors = []
@@ -270,15 +298,19 @@ def camera_pose(image_pts, deck_pts, plane_z_mm, intr):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--spacing', type=float, required=True, help='mm between dots')
-    ap.add_argument('--fwd-left', type=float, required=True,
+    ap.add_argument('--check', metavar='JSON', default=None,
+                    help='only compare the dots against this saved calibration: did the camera move?')
+    ap.add_argument('--spacing', type=float, help='mm between dots')
+    ap.add_argument('--fwd-left', type=float,
                     help='mm forward from the axis-mark line to the left end dot of row 0')
-    ap.add_argument('--fwd-right', type=float, required=True,
+    ap.add_argument('--fwd-right', type=float,
                     help='mm forward from the axis-mark line to the right end dot of row 0')
-    ap.add_argument('--plate', type=float, required=True, help='D: plate thickness, mm')
+    ap.add_argument('--plate', type=float, help='D: plate thickness, mm')
     ap.add_argument('--lens-height', type=float, default=None, help='E: lens over the wood, mm')
     ap.add_argument('--save', action='store_true', help='write calibration/deck_<date>.json')
     args = ap.parse_args(argv)
+    if args.check is None and None in (args.spacing, args.fwd_left, args.fwd_right, args.plate):
+        ap.error('--spacing, --fwd-left, --fwd-right and --plate are needed to calibrate')
 
     import cv2
     sys.path.insert(0, os.path.join(REPO, 'soma_driver'))
@@ -291,6 +323,23 @@ def main(argv=None) -> int:
     h, w = frame.shape[:2]
     box, dots = find_sheet_and_dots(frame)
     indices = index_grid(dots)
+    if args.check is not None:
+        with open(args.check) as f:
+            saved = json.load(f)
+        moved = drift(saved['dots'], indices, dots)
+        px = [m for m, _, _ in moved]
+        from soma_driver.homography import HomographyCalibration
+        cal = HomographyCalibration.from_dict(saved['homography'])
+        mm = [math.dist(cal.pixel_to_deck(*now), deck) for _, deck, now in moved]
+        pitch, roll = tilt_deg(imu_to_camera(accel, IMU_TO_CAM), 'ccw')
+        print(f'{len(moved)} dots against {args.check}: shift mean {sum(px) / len(px):.1f} px, '
+              f'max {max(px):.1f} px; on the deck mean {sum(mm) / len(mm):.2f} mm, max {max(mm):.2f} mm')
+        print(f'IMU: pitch {pitch:.1f} deg, roll {roll:+.1f} deg (saved {saved["imu_deg"]["pitch"]}, '
+              f'{saved["imu_deg"]["roll"]:+})')
+        ok = max(mm) < 2.0
+        print('UNMOVED: the calibration holds' if ok else
+              'MOVED: recalibrate before trusting a pixel (or put the camera back)')
+        return 0 if ok else 1
     deck = deck_points(indices, args.spacing, args.fwd_left, args.fwd_right)
 
     def fit(img, dk):

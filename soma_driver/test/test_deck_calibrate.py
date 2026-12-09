@@ -95,3 +95,26 @@ def test_1080p_intrinsics_halve_the_4k_crop_not_the_full_width():
     assert fx > 3001.6 * 1920 / 4208 * 1.09                    # not depthai's width scaling
     with pytest.raises(ValueError):
         dc.intrinsics_1080p(1500.0, 1500.0, 960.0, 540.0, 1920, 1080)
+
+
+def _saved(indices, dots):
+    return [{'grid': list(i), 'px': list(p), 'deck_mm': [0.0, 0.0]} for i, p in zip(indices, dots)]
+
+
+def test_drift_is_zero_for_the_same_dots_and_reads_a_shift():
+    dots = picture(GRID)
+    idx = dc.index_grid(dots)
+    assert max(m for m, _, _ in dc.drift(_saved(idx, dots), idx, dots)) == pytest.approx(0.0)
+    moved = [(u + 3.0, v - 4.0) for u, v in dots]
+    assert [m for m, _, _ in dc.drift(_saved(idx, dots), dc.index_grid(moved), moved)] == \
+        pytest.approx([5.0] * len(dots))
+
+
+def test_drift_survives_a_missed_corner_dot():
+    dots = picture(GRID)
+    idx = dc.index_grid(dots)
+    keep = [i for i, g in enumerate(GRID) if g not in ((0, 1), (0, 2), (0, 3))]  # column 0 lost
+    now = [dots[i] for i in keep]
+    out = dc.drift(_saved(idx, dots), dc.index_grid(now), now)
+    assert len(out) == len(keep)
+    assert max(m for m, _, _ in out) == pytest.approx(0.0)
