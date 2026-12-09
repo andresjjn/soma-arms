@@ -5,6 +5,7 @@ Run on the Jetson host with its system Python, outside the driver's
 container. It only reads the camera: no driver, no gate, no servo.
 
     python3 scripts/dot_locate.py --box 7                  # ArUco 7 flat on the box, flush with its near edge
+    python3 scripts/dot_locate.py --before                 # marker off, arm home: the clean paper
     python3 scripts/dot_locate.py --surface 55.2 --targets 65 75 85 --arm left
 
 The first call reads the box: the marker lying on the paper gives the
@@ -79,15 +80,27 @@ def load_calibration(path=None):
     return path, cal, lens
 
 
-def find_ink(frame, min_area=12, max_area=4000):
+BEFORE = '/tmp/soma_cam/deck/dab_before.png'
+
+
+def find_ink(frame, before=None, min_area=12, max_area=4000):
     """(u, v, area) of every blob of ink on bright paper: darker than the
-    paper around it, or coloured. The robot frame filter comes after."""
+    paper around it, or coloured but not green (the gripper's tape). With
+    a frame from before the dabs, only what is new counts: the arm is home
+    in both, so the dots are the difference. The robot frame filter comes
+    after."""
     import cv2
     import numpy as np
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    hue = hsv[:, :, 0].astype(np.int16)
     sat, val = hsv[:, :, 1].astype(np.int16), hsv[:, :, 2].astype(np.int16)
     paper = cv2.medianBlur(hsv[:, :, 2], 31).astype(np.int16)        # the local paper brightness
-    ink = ((val < paper - 45) | (sat > 90)) & (paper > 120)
+    green = (hue >= 35) & (hue <= 90)
+    ink = ((val < paper - 45) | ((sat > 90) & ~green)) & (paper > 120)
+    if before is not None:
+        g0 = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        g1 = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        ink &= cv2.absdiff(g0, g1) > 30
     ink = cv2.morphologyEx(ink.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n, _, stats, cents = cv2.connectedComponentsWithStats(ink)
     return [(float(cents[i][0]), float(cents[i][1]), int(stats[i][4]))
@@ -101,6 +114,8 @@ def main(argv=None) -> int:
     ap.add_argument('--marker-mm', type=float, default=69.65, help='black square side (marker_pose.py)')
     ap.add_argument('--margin', type=float, default=CUBE_FACE_MARGIN_MM,
                     help='card white margin around the black square, mm')
+    ap.add_argument('--before', action='store_true',
+                    help='save the paper before the dabs (arm home), so only new marks count after')
     ap.add_argument('--surface', type=float, default=None, help='paper height over the plate, mm (from --box)')
     ap.add_argument('--targets', type=float, nargs='+', default=[65.0, 75.0, 85.0])
     ap.add_argument('--arm', choices=('left', 'right'), default='left')
@@ -132,16 +147,25 @@ def main(argv=None) -> int:
         print('touch test (inside the driver container, after arming):')
         print(f'  soma ros2 run soma_driver soma_touch_test --arm {args.arm} --dab {xs} '
               f'--surface {surface:.1f} --box-near {near:.1f}')
+        print('take the marker off the box, then the paper before the dabs (arm home):')
+        print('  python3 scripts/dot_locate.py --before')
         print('then the dots, here, with the arm back home:')
         print(f'  python3 scripts/dot_locate.py --surface {surface:.1f} --targets {xs} --arm {args.arm}')
         return 0
 
+    if args.before:
+        cv2.imwrite(BEFORE, frame)
+        print(f'paper before the dabs saved: {BEFORE}')
+        return 0
     if args.surface is None:
         print('--surface is needed (read it with --box first)')
         return 2
+    before = cv2.imread(BEFORE) if os.path.exists(BEFORE) else None
+    if before is None:
+        print('no frame from before the dabs (--before): anything dark near a target will count')
     lane = lane_y_mm(args.arm)
     dots = []
-    for u, v, area in find_ink(frame):
+    for u, v, area in find_ink(frame, before):
         (xn, yn), = normalized_upright([(u, v)], lens)
         x, y = ray_to_plane(cal['pose']['R'], cal['pose']['t_mm'], xn, yn, args.surface)
         if any(math.hypot(x - tx, y - lane) <= args.radius for tx in args.targets):
