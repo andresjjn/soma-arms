@@ -83,8 +83,34 @@ def test_leave_one_out_is_small_for_a_true_homography_and_catches_a_bad_dot():
     assert max(loo_bad) == loo_bad[10]
 
 
-def test_intrinsics_follow_the_quarter_turn():
-    assert dc.rotated_intrinsics_ccw(1500.0, 1490.0, 960.0, 540.0, 1920) == (1490.0, 1500.0, 540.0, 959.0)
+def test_the_upright_ray_matches_the_turned_intrinsics():
+    fx, fy, cx, cy, w = 1500.0, 1490.0, 1001.0, 519.0, 1920
+    u_up, v_up = 400.0, 1300.0                      # a pixel of the upright frame
+    u, v = dc.upright_to_raw(u_up, v_up, w)
+    assert (v, w - 1 - u) == (u_up, v_up)            # cv2.ROTATE_90_COUNTERCLOCKWISE
+    xn, yn = dc.raw_norm_to_upright((u - cx) / fx, (v - cy) / fy)
+    # the upright frame's own intrinsics: fx and fy swap, the center turns
+    assert xn == pytest.approx((u_up - cy) / fy)
+    assert yn == pytest.approx((v_up - (w - 1 - cx)) / fx)
+
+
+DOWN = [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]   # looking straight down
+
+
+def test_a_ray_straight_down_lands_under_the_camera():
+    t = [-(DOWN[i][0] * 80 + DOWN[i][1] * 10 + DOWN[i][2] * 915) for i in range(3)]
+    assert dc.ray_to_plane(DOWN, t, 0.0, 0.0, 50.0) == pytest.approx((80.0, 10.0))
+    # 0.1 of a radian off the axis at 865 mm of drop: 86.5 mm on the plane
+    x, y = dc.ray_to_plane(DOWN, t, 0.0, 0.1, 50.0)
+    assert (x, y) == pytest.approx((80.0 - 86.5, 10.0))
+    # the same pixel on a lower plane lands farther: why z must be known
+    assert dc.ray_to_plane(DOWN, t, 0.0, 0.1, -7.4)[0] < x
+
+
+def test_a_plane_above_the_camera_is_refused():
+    t = [-(DOWN[i][2] * 915) for i in range(3)]
+    with pytest.raises(ValueError, match='behind'):
+        dc.ray_to_plane(DOWN, t, 0.0, 0.0, 2000.0)
 
 
 def test_1080p_intrinsics_halve_the_4k_crop_not_the_full_width():

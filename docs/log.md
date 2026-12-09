@@ -1232,3 +1232,29 @@ stripped). The arms do not move in it; the voice has no way to them.
   after read UNMOVED (0.25 mm mean, 0.56 max). The calibration on record
   is the one with the camera fixed. Leave the sheet taped: it is the
   check.
+
+## 2026-12-09, first touch test on the left arm, and why the tape measure is not the instrument
+
+- Gate 1 opened by relaunch (allow_real:=true, booted MOCK and DISARMED,
+  checked), then armed by Andres with the arms hanging and a hand on the
+  ATX switch: the arms settled a little toward the center, onto their
+  hanging zero, and held.
+- `soma_touch_test --arm left` on its default points (-30, 50), (0, 50),
+  (30, 50). Measured with a tape measure: (70, 60), (70, 65), (14, 11).
+  Errors 100, 72 and 42 mm, but the numbers say more about the
+  measurement than about the arm: two different targets read the same x,
+  and z = 11 mm is below the hanging tip, which the arm cannot reach. A
+  tip in the air over a mark hidden under the arm cannot be taped to a
+  millimetre. The run is kept (calibration/touch_test_2026-12-09_1947_left.csv
+  on the Jetson) and not used for any fit. Disarmed after it, back on MOCK.
+- Andres's call: the camera measures x and y, the ruler only z (the easy
+  one). New `scripts/tip_locate.py`: a piece of colored tape on top of the
+  fingertip, the ray through it from the calibrated camera, cut at the
+  ruler's height. deck_calibrate.py now undistorts through the OAK's
+  factory lens model and saves the camera's rotation and translation; on
+  the recalibration the camera reads 919 mm over the wood (plumb 920).
+  Checked: three sheet dots given as pixels come back within 0.4 mm of
+  their taped positions. The camera's horizontal position moved between
+  runs (79 to 109 mm) as the lens model changed: a small target seen from
+  above pins the height, not that; at the tip's 57 mm over the wood it is
+  worth about 2 mm.

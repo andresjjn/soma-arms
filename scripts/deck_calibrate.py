@@ -51,12 +51,6 @@ DECK_Z_MM = 50.0      # default touch height above the plate (touch_test.py)
 
 # ---------------------------------------------------------------- pure
 
-def rotated_intrinsics_ccw(fx, fy, cx, cy, width):
-    """Intrinsics after cv2.ROTATE_90_COUNTERCLOCKWISE of a width-wide frame:
-    a raw pixel (u, v) lands at (v, width - 1 - u)."""
-    return fy, fx, cy, width - 1 - cx
-
-
 def intrinsics_1080p(fx, fy, cx, cy, width, height):
     """The IMX214's 1080p ISP frame from its full-sensor calibration.
 
@@ -69,6 +63,33 @@ def intrinsics_1080p(fx, fy, cx, cy, width, height):
         raise ValueError(f'expected the IMX214 calibration at 4208x3120, got {width}x{height}')
     ox, oy = (width - 3840) / 2.0, (height - 2160) / 2.0
     return fx / 2.0, fy / 2.0, (cx - ox) / 2.0, (cy - oy) / 2.0
+
+
+def upright_to_raw(u, v, width=1920):
+    """Inverse of cv2.ROTATE_90_COUNTERCLOCKWISE: an upright pixel back to
+    the raw width-wide frame, where the factory lens model lives."""
+    return width - 1 - v, u
+
+
+def raw_norm_to_upright(xn, yn):
+    """A normalized (undistorted) ray of the raw frame in the upright one:
+    raw (u, v) lands at (v, W-1-u), so x' = yn and y' = -xn."""
+    return yn, -xn
+
+
+def ray_to_plane(rot, tvec, xn, yn, z_mm):
+    """Where the ray through normalized upright (xn, yn) meets the robot-frame
+    plane z = z_mm (from the plate top). rot and tvec take robot points
+    into the camera frame (solvePnP's convention)."""
+    rt = [[rot[j][i] for j in range(3)] for i in range(3)]          # R transposed
+    c = [-sum(rt[i][j] * tvec[j] for j in range(3)) for i in range(3)]
+    d = [rt[i][0] * xn + rt[i][1] * yn + rt[i][2] for i in range(3)]
+    if abs(d[2]) < 1e-9:
+        raise ValueError('the ray runs parallel to the plane')
+    s = (z_mm - c[2]) / d[2]
+    if s <= 0:
+        raise ValueError('the plane is behind the camera along this ray')
+    return c[0] + s * d[0], c[1] + s * d[1]
 
 
 def grid_angle(points) -> float:
@@ -196,7 +217,7 @@ def leave_one_out(image_pts, deck_pts, fit):
 
 def capture(seconds: float = 2.0):
     """Median of the last frames at 1080p turned upright, mean IMU accel,
-    and the upright intrinsics (fx, fy, cx, cy)."""
+    and the lens: (raw 1080p intrinsics (fx, fy, cx, cy), distortion)."""
     import cv2
     import depthai as dai
     import numpy as np
@@ -216,6 +237,7 @@ def capture(seconds: float = 2.0):
     with dai.Device(p) as dev:
         m, cw, ch = dev.readCalibration().getDefaultIntrinsics(dai.CameraBoardSocket.CAM_A)
         k = intrinsics_1080p(m[0][0], m[1][1], m[0][2], m[1][2], cw, ch)
+        dist = list(dev.readCalibration().getDistortionCoefficients(dai.CameraBoardSocket.CAM_A))
         q_rgb, q_imu = dev.getOutputQueue('rgb', 4, False), dev.getOutputQueue('imu', 50, False)
         frames, samples, end = [], [], time.time() + 1.5 + seconds
         while time.time() < end or len(frames) < 5 or not samples:
@@ -230,8 +252,7 @@ def capture(seconds: float = 2.0):
     frame = np.median(np.stack(frames[-7:]), axis=0).astype(np.uint8)
     frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
     accel = tuple(sum(s[i] for s in samples) / len(samples) for i in range(3))
-    intr = rotated_intrinsics_ccw(*k, 1920)
-    return frame, accel, intr
+    return frame, accel, (k, dist)
 
 
 def find_sheet_and_dots(frame, min_dots: int = 8):
@@ -278,22 +299,36 @@ def find_sheet_and_dots(frame, min_dots: int = 8):
     raise RuntimeError('no pale sheet with a dot grid found: is it in view and lit?')
 
 
-def camera_pose(image_pts, deck_pts, plane_z_mm, intr):
-    """Camera center in the robot frame (x, y, z mm, z from the plate top)."""
+def normalized_upright(points, lens):
+    """Upright pixels to undistorted normalized upright rays, through the
+    factory lens model of the raw frame."""
     import cv2
     import numpy as np
-    fx, fy, cx, cy = intr
+    (fx, fy, cx, cy), dist = lens
     k = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
+    raw = np.array([upright_to_raw(u, v) for u, v in points], dtype=np.float64).reshape(-1, 1, 2)
+    norm = cv2.undistortPoints(raw, k, np.array(dist, dtype=np.float64)).reshape(-1, 2)
+    return [raw_norm_to_upright(float(x), float(y)) for x, y in norm]
+
+
+def camera_pose(image_pts, deck_pts, plane_z_mm, lens):
+    """solvePnP on undistorted rays. Returns the camera center in the robot
+    frame (x, y, z mm, z from the plate top), the reprojection error in
+    px, and (R, t) taking robot points into the camera frame."""
+    import cv2
+    import numpy as np
+    rays = np.array(normalized_upright(image_pts, lens), dtype=np.float64)
     obj = np.array([(x, y, plane_z_mm) for x, y in deck_pts], dtype=np.float64)
-    img = np.array(image_pts, dtype=np.float64)
-    ok, rvec, tvec = cv2.solvePnP(obj, img, k, None, flags=cv2.SOLVEPNP_ITERATIVE)
+    ok, rvec, tvec = cv2.solvePnP(obj, rays, np.eye(3), None, flags=cv2.SOLVEPNP_ITERATIVE)
     if not ok:
         raise RuntimeError('solvePnP failed')
     r, _ = cv2.Rodrigues(rvec)
     center = (-r.T @ tvec).ravel()
-    proj, _ = cv2.projectPoints(obj, rvec, tvec, k, None)
-    reproj = float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - img) ** 2, axis=1))))
-    return tuple(float(v) for v in center), reproj
+    proj, _ = cv2.projectPoints(obj, rvec, tvec, np.eye(3), None)
+    f = lens[0][0]
+    reproj = f * float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - rays) ** 2, axis=1))))
+    return (tuple(float(v) for v in center), reproj,
+            [[float(v) for v in row] for row in r], [float(v) for v in tvec.ravel()])
 
 
 def main(argv=None) -> int:
@@ -319,7 +354,7 @@ def main(argv=None) -> int:
     from arm_side_view import IMU_TO_CAM, imu_to_camera
     from aim_view import tilt_deg
 
-    frame, accel, intr = capture()
+    frame, accel, lens = capture()
     h, w = frame.shape[:2]
     box, dots = find_sheet_and_dots(frame)
     indices = index_grid(dots)
@@ -348,7 +383,7 @@ def main(argv=None) -> int:
                               source='scripts/deck_calibrate.py, notebook dot grid on the wood')
     cal = fit(dots, deck)
     loo = leave_one_out(dots, deck, fit)
-    center, reproj_px = camera_pose(dots, deck, -args.plate, intr)
+    center, reproj_px, rot, tvec = camera_pose(dots, deck, -args.plate, lens)
     pitch, roll = tilt_deg(imu_to_camera(accel, IMU_TO_CAM), 'ccw')
 
     print(f'dots found: {len(dots)}  grid: {len({c for c, _ in indices})} columns x '
@@ -391,7 +426,9 @@ def main(argv=None) -> int:
         'camera_mm': {'x': round(center[0], 1), 'y': round(center[1], 1),
                       'over_wood': round(lens_over_wood, 1), 'reprojection_px': round(reproj_px, 2)},
         'imu_deg': {'pitch': round(pitch, 1), 'roll': round(roll, 1)},
-        'intrinsics_upright': [round(v, 2) for v in intr],
+        'pose': {'R': rot, 't_mm': tvec, 'convention': 'robot point p (mm, z from the plate top) '
+                 'to camera: R p + t, on undistorted normalized UPRIGHT rays'},
+        'lens_raw_1080p': {'fxfycxcy': [round(v, 3) for v in lens[0]], 'dist': lens[1]},
     }
     out = os.path.join(OUT_DIR, 'deck.json')
     with open(out, 'w') as f:
