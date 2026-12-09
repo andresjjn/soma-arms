@@ -163,3 +163,12 @@ def test_corners_are_matched_by_place_and_a_far_one_is_refused():
     assert dc.match_corners(pred, det, 10.0) == [det[1], det[3], det[0], det[2]]
     with pytest.raises(ValueError, match='right dot'):
         dc.match_corners(pred, [(p[0] + 50.0, p[1]) for p in det], 10.0)
+
+
+def test_a_turned_square_reads_its_turn_and_turns_back_about_the_corner():
+    sq = dc.cube_marker_corners((115.0, -20.0), 'right', 105.0, 70.0)
+    turned = dc.rotate_about(sq, (115.0, -20.0), math.radians(-3.1))
+    assert math.degrees(dc.turn_between(sq, turned)) == pytest.approx(-3.1)
+    back = dc.rotate_about(turned, (115.0, -20.0), math.radians(3.1))
+    assert [p for q in back for p in q] == pytest.approx([p for q in sq for p in q])
+    assert dc.rotate_about([(115.0, -20.0)], (115.0, -20.0), 1.0)[0] == pytest.approx((115.0, -20.0))

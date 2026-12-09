@@ -228,6 +228,25 @@ def cube_marker_corners(corner_xy, side, cube_mm, marker_mm):
     return [(cx - h, cy - h), (cx - h, cy + h), (cx + h, cy + h), (cx + h, cy - h)]
 
 
+def turn_between(expected, observed):
+    """Mean turn (rad) of observed's edges against expected's, the same
+    corner order. The camera pins a turn about the vertical well even
+    where it leaves its own horizontal position loose."""
+    turns = []
+    for i in range(len(expected)):
+        j = (i + 1) % len(expected)
+        a = math.atan2(expected[j][1] - expected[i][1], expected[j][0] - expected[i][0])
+        b = math.atan2(observed[j][1] - observed[i][1], observed[j][0] - observed[i][0])
+        turns.append((b - a + math.pi) % (2 * math.pi) - math.pi)
+    return sum(turns) / len(turns)
+
+
+def rotate_about(points, pivot, theta):
+    c, s = math.cos(theta), math.sin(theta)
+    return [(pivot[0] + c * (x - pivot[0]) - s * (y - pivot[1]),
+             pivot[1] + s * (x - pivot[0]) + c * (y - pivot[1])) for x, y in points]
+
+
 def match_corners(predicted_px, detected_px, max_px):
     """Pair each predicted corner with its nearest detected one; refuse a
     pairing farther than max_px or one that takes a corner twice."""
@@ -421,10 +440,20 @@ def add_cube(args) -> int:
     except ValueError as e:
         print(f'not matched: {e}')
         return 1
+    # The cube's turn on the sheet comes from the camera (2026-12-09: 3.1 deg
+    # by hand, 4.5 px of corner residual until it was modelled); its position
+    # does not, that is the corner on the dot. The turn is about that corner.
+    corner = by_grid[CUBE_CORNER_DOT[args.cube]]
+    on_plane = [ray_to_plane(r_old.tolist(), t_old.tolist(), xn, yn, z)
+                for xn, yn in normalized_upright(matched, lens)]
+    turn = turn_between(deck4, on_plane)
+    print(f'cube turned {math.degrees(turn):+.1f} deg against the grid (modelled about the corner dot)')
+    deck4 = rotate_about(deck4, corner, turn)
     rec['raised'] = [r for r in rec.get('raised', []) if r['side'] != args.cube] + [{
         'side': args.cube, 'id': mid, 'z_mm': z, 'px': [list(p) for p in matched],
         'deck_mm': [list(p) for p in deck4], 'cube_height_mm': args.cube_height,
-        'marker_side_mm': args.marker_side, 'cube_size_mm': args.cube_size}]
+        'marker_side_mm': args.marker_side, 'cube_size_mm': args.cube_size,
+        'turn_deg': round(math.degrees(turn), 2)}]
     img = [tuple(d['px']) for d in rec['dots']]
     obj = [(d['deck_mm'][0], d['deck_mm'][1], -plate) for d in rec['dots']]
     for r in rec['raised']:
@@ -447,6 +476,11 @@ def add_cube(args) -> int:
         x, y = ray_to_plane(r_new.tolist(), t_new.tolist(), c[0] / c[2], c[1] / c[2], p[2])
         print(f'  the pixel that read {p[:2]} at z {p[2]:g} now reads ({x:.1f}, {y:.1f}): '
               f'{math.dist((x, y), p[:2]):.1f} mm of correction')
+    cube_px = float(resid[len(rec['dots']):].mean())
+    if cube_px > 1.5:
+        print(f'NOT SAVED: the cube corners miss by {cube_px:.1f} px (over 1.5): the cube is off '
+              f'its dot, or leaning, or a measurement is wrong')
+        return 1
     if not args.save:
         print('not saved (add --save)')
         return 0
