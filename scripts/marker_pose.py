@@ -97,7 +97,11 @@ def marker_in_robot(corners_px, side_mm, cal, lens):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--marker-id', type=int, required=True, help='the id printed under the marker')
-    ap.add_argument('--marker-mm', type=float, default=70.0, help='black square side, mm')
+    # 69.65: the size the camera itself gives the cut cube face (id 7) lying
+    # flat on the wood, whose height it knows from the deck calibration
+    # (2026-12-09). The ruler said 70 and z came out 5 mm low; z moves about
+    # 1.5 mm per 0.1 mm of side, so the size is set by the camera, not a rule.
+    ap.add_argument('--marker-mm', type=float, default=69.65, help='black square side, mm')
     ap.add_argument('--above-tip', type=float, default=None,
                     help='mm from the closed fingertips up to the marker face, along the tool')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')

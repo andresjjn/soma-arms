@@ -1296,3 +1296,15 @@ stripped). The arms do not move in it; the voice has no way to them.
   readings at the marker's height moved about 2 mm. Simulated for one
   placement: under 1 mm (95 %). Andres's call, and the rule from here:
   operational, not perfect; the left placement was skipped.
+- Andres's call: no more hand measurements of points in the air; the
+  camera is the only instrument. New `scripts/marker_pose.py`: a face cut
+  from the ArUco cube (id 7), flat on top of the gripper, gives its full
+  pose (x, y from where it is seen, z from how big, the tool's lean from
+  its normal). Checked lying flat on the wood: tilt under 1 deg, repeat
+  noise 0.2 mm in z and 0.5 mm in x and y. Its size, the one number z
+  hangs on (1.5 mm of z per 0.1 mm of side), came from the camera too: the
+  ruler's 70 mm put the wood 5 mm too low; 69.65 mm puts it where the deck
+  calibration knows it is (card about 1 mm thick, assumed). Same answer
+  as the cube corners gave (69.0 to 69.8). A ruler reading of one cell,
+  "12 mm", was 11.7: small things measured by hand were the weak link all
+  day.
