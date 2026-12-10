@@ -130,6 +130,12 @@ def marker_in_robot(corners_px, side_mm, cal, lens):
     return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj, rot
 
 
+# 2026-12-10: still readings of the same card came out at 0.17 to 0.25 px
+# and z about 150 mm, or at 1.15 to 1.50 px, 20 deg of tilt and z 90 mm
+# lower: the planar marker's two pose solutions, the wrong one chosen.
+MAX_WATCH_REPROJ_PX = 0.8
+
+
 def steady_new_pose(prev, now, last_logged, moved: bool = False,
                     still_mm: float = 1.5, new_mm: float = 5.0) -> bool:
     """Watch mode: True when the marker held still between two readings
@@ -169,6 +175,10 @@ def watch(args, cal, lens, path, capture, detect_markers) -> int:
                 prev = None
                 continue
             center, normal, reproj, _ = marker_in_robot(found[args.marker_id], args.marker_mm, cal, lens)
+            if reproj > MAX_WATCH_REPROJ_PX:      # a flipped pose solution: z off by 50 to 100 mm
+                print(f'{time.strftime("%H:%M:%S")}   reading discarded, reprojection {reproj:.2f} px', flush=True)
+                prev = None
+                continue
             if last is not None and math.dist(last, center) > 5.0:
                 moved = True
             if steady_new_pose(prev, center, last, moved):

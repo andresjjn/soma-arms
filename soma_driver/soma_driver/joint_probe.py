@@ -184,7 +184,7 @@ def _home(walk: Walk, at: float, publish, sleep, log) -> None:
     if at != 0.0:
         publish(name, 0.0)
         sleep(settle_time_s({name: 0.0}, {name: at}) + 0.3)
-    log(f'  {name} back at 0.0')
+    log(f'  {time.strftime("%H:%M:%S")} {name} back at 0.0')
 
 
 def summary(walk: Walk) -> str:
