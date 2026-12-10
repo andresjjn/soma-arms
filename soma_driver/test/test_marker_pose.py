@@ -94,3 +94,42 @@ def test_watch_logs_the_return_to_rest_after_the_arm_was_away():
     rest = (100.0, -90.0, 150.0)
     assert not steady_new_pose((100.4, -90.0, 150.0), rest, rest, moved=False)
     assert steady_new_pose((100.4, -90.0, 150.0), rest, rest, moved=True)
+
+
+def _rz(deg):
+    a = math.radians(deg)
+    return [[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0], [0.0, 0.0, 1.0]]
+
+
+def _ry(deg):
+    a = math.radians(deg)
+    return [[math.cos(a), 0.0, math.sin(a)], [0.0, 1.0, 0.0], [-math.sin(a), 0.0, math.cos(a)]]
+
+
+def _mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def test_rotvec_and_relative_turn_recover_a_known_turn():
+    assert mp.rotvec(_rz(0.0)) == (0.0, 0.0, 0.0)
+    v = mp.rotvec(_ry(14.3))
+    assert v[1] == pytest.approx(math.radians(14.3)) and abs(v[0]) < 1e-12 and abs(v[2]) < 1e-12
+    r0 = _rz(30.0)                                  # the card starts turned; the arm then swings about y
+    ang, axis = mp.relative_turn(r0, _mul(_ry(-14.3), r0))
+    assert ang == pytest.approx(14.3)
+    assert axis == pytest.approx((0.0, -1.0, 0.0), abs=1e-9)
+
+
+def test_the_depth_plane_picks_the_unflipped_solution():
+    face = (0.0, 0.0, -1.0)                         # the card faces the camera
+    flipped = (0.34, 0.0, -0.94)                    # IPPE's mirror, 20 deg off
+    depth_normal = (0.05, 0.02, -0.998)
+    assert mp.pick_solution([flipped, face], depth_normal) == 1
+    assert mp.pick_solution([face, flipped], depth_normal) == 0
+
+
+def test_a_reading_is_refused_when_its_face_disagrees_with_the_depth():
+    assert mp.usable(0.2, {'depth_angle_deg': 3.0}) is None
+    assert mp.usable(0.2, {'depth_angle_deg': None}) is None
+    assert 'depth plane' in mp.usable(0.2, {'depth_angle_deg': 31.0})
+    assert 'reprojection' in mp.usable(1.4, {'depth_angle_deg': 2.0})

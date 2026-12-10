@@ -136,7 +136,7 @@ def main(argv=None) -> int:
         if args.box not in found:
             print(f'marker {args.box} not in view (seen: {sorted(found) or "none"})')
             return 1
-        center, normal, reproj, rot = marker_in_robot(found[args.box], args.marker_mm, cal, lens)
+        center, normal, reproj, rot, _ = marker_in_robot(found[args.box], args.marker_mm, cal, lens)
         tilt = math.degrees(math.acos(max(-1.0, min(1.0, normal[2]))))
         surface, near = box_from_marker(center, rot, args.marker_mm, args.margin)
         print(f'box: paper {surface:.1f} mm over the plate, near edge at x {near:.1f} mm '
