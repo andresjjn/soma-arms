@@ -1343,3 +1343,33 @@ stripped). The arms do not move in it; the voice has no way to them.
   the metal and the model part. Also noted: after `home` the left arm
   oscillated at zero until disarmed (the gear play the joint probe
   measured, 3 to 8 deg at the bases).
+
+## 2026-12-10, the right arm's first two axes measured by the camera
+
+- `marker_pose.py --watch` (logs one line each time the card settles at
+  a new place, discards readings over 0.8 px, the flipped pose
+  solution) read card 7 on the right gripper while `soma_joint_probe`
+  stepped one joint to -0.25 rad and back (the container's clock is UTC,
+  the host's UTC-5):
+
+  | joint at -0.25 rad | dx (toward the sheet) | dy (robot left) | dz |
+  |---|---|---|---|
+  | yaw (J1) | +47.3 | -0.8 | +21.7 |
+  | shoulder (J2) | -0.8 | +47.7 | +4.5 |
+
+  Both returns to zero came back within 2 mm of the rest reading. The
+  right arm's yaw swings it FORWARD, toward the sheet; its shoulder swings
+  it SIDEWAYS, toward the robot's center (the hug side). J1 and J2 are
+  perpendicular, not parallel: the arm is not a planar 4R chain, and the
+  model built on that since 2026-08-05 is wrong for any motion that
+  combines J1 with the others. It explains 2026-12-09: the left arm's dab
+  route asked yaw -0.95 (forward and up) with shoulder +0.34 and elbow
+  +0.73, which on this geometry swing the arm outward, and it stood out to
+  the side at shoulder height. It also corrects the entry of 2026-12-09
+  that read the passed sign check as "no joint reversed": the signs are
+  right, the axes are not where the model puts them. The sign check
+  cannot see this, since it judges each joint alone. dz for the yaw step
+  reads high for a 14 deg swing (about 6 mm expected), likely the card's
+  tilt; the directions are the result, not the magnitudes.
+- Pending before the model changes: the elbow and the wrist pitch, the
+  same way, and one joint on the left arm to confirm the mirror.
