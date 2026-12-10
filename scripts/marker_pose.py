@@ -130,6 +130,56 @@ def marker_in_robot(corners_px, side_mm, cal, lens):
     return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj, rot
 
 
+def steady_new_pose(prev, now, last_logged, still_mm: float = 1.5, new_mm: float = 5.0) -> bool:
+    """Watch mode: True when the marker held still between two readings
+    (an arm that oscillates is not read) and sits at a place not logged yet."""
+    if prev is None or math.dist(prev, now) > still_mm:
+        return False
+    return last_logged is None or math.dist(last_logged, now) > new_mm
+
+
+def log_row(marker_id, center, fwd, left, tip, reproj, path) -> None:
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    new = not os.path.exists(LOG)
+    with open(LOG, 'a', newline='') as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(['time', 'id', 'x', 'y', 'z', 'tilt_fwd_deg', 'tilt_left_deg',
+                        'tip_x', 'tip_y', 'tip_z', 'reproj_px', 'calibration'])
+        w.writerow([time.strftime('%Y-%m-%d %H:%M:%S'), marker_id,
+                    *(f'{v:.1f}' for v in center), f'{fwd:.2f}', f'{left:.2f}',
+                    *((f'{v:.1f}' for v in tip) if tip else ('', '', '')),
+                    f'{reproj:.2f}', os.path.basename(path)])
+
+
+def watch(args, cal, lens, path, capture, detect_markers) -> int:
+    """Read the marker over and over; log it once each time it settles at a new place."""
+    prev = last = first = None
+    n = 0
+    print(f'watching marker {args.marker_id}: one line per new still pose, Ctrl-C to stop')
+    try:
+        while True:
+            frame, _, _ = capture(seconds=0.5)
+            found = detect_markers(frame)
+            if args.marker_id not in found:
+                print(f'  marker {args.marker_id} not in view', flush=True)
+                prev = None
+                continue
+            center, normal, reproj, _ = marker_in_robot(found[args.marker_id], args.marker_mm, cal, lens)
+            if steady_new_pose(prev, center, last):
+                fwd, left = tilt_components_deg(normal)
+                log_row(args.marker_id, center, fwd, left, None, reproj, path)
+                first = first or center
+                d = [a - b for a, b in zip(center, first)]
+                print(f'POSE {n}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm  '
+                      f'(from pose 0: dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f})', flush=True)
+                last, n = center, n + 1
+            prev = center
+    except KeyboardInterrupt:
+        print(f'\n{n} pose(s) logged: {LOG}')
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--marker-id', type=int, required=True, help='the id printed under the marker')
@@ -149,6 +199,8 @@ def main(argv=None) -> int:
                          'stores the tip in the marker frame for every later reading')
     ap.add_argument('--frames', type=int, default=None, help='frames averaged (default 1, 3 with --save-rest)')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
+    ap.add_argument('--watch', action='store_true',
+                    help='keep reading; log one line each time the marker settles at a new place')
     args = ap.parse_args(argv)
     frames = args.frames or (3 if args.save_rest else 1)
 
@@ -159,6 +211,9 @@ def main(argv=None) -> int:
     with open(path) as f:
         cal = json.load(f)
     lens = (tuple(cal['lens_raw_1080p']['fxfycxcy']), cal['lens_raw_1080p']['dist'])
+
+    if args.watch:
+        return watch(args, cal, lens, path, capture, detect_markers)
 
     seen = []
     for _ in range(frames):
@@ -199,17 +254,7 @@ def main(argv=None) -> int:
         print(f'fingertip: x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
         print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
 
-    os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    new = not os.path.exists(LOG)
-    with open(LOG, 'a', newline='') as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(['time', 'id', 'x', 'y', 'z', 'tilt_fwd_deg', 'tilt_left_deg',
-                        'tip_x', 'tip_y', 'tip_z', 'reproj_px', 'calibration'])
-        w.writerow([time.strftime('%Y-%m-%d %H:%M:%S'), args.marker_id,
-                    *(f'{v:.1f}' for v in center), f'{fwd:.2f}', f'{left:.2f}',
-                    *((f'{v:.1f}' for v in tip) if tip else ('', '', '')),
-                    f'{reproj:.2f}', os.path.basename(path)])
+    log_row(args.marker_id, center, fwd, left, tip, reproj, path)
     print(f'logged: {LOG}')
     return 0
 

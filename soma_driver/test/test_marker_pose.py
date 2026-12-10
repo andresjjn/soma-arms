@@ -76,3 +76,14 @@ def test_a_turned_tool_turns_the_offset():
     assert tip == pytest.approx(mp.tip_below((0.0, 0.0, 0.0),
                                              (math.sin(math.radians(10.0)), 0.0, math.cos(math.radians(10.0))),
                                              100.0, back_mm=50.0))
+
+
+def test_watch_logs_a_pose_only_once_it_holds_still_at_a_new_place():
+    from marker_pose import steady_new_pose
+    rest = (100.0, -90.0, 150.0)
+    assert not steady_new_pose(None, rest, None)                       # one reading is not still
+    assert steady_new_pose((100.5, -90.0, 150.0), rest, None)          # held: the first pose
+    assert not steady_new_pose((100.5, -90.0, 150.0), rest, rest)      # the same place again
+    swung = (104.0, -40.0, 160.0)
+    assert not steady_new_pose((108.0, -48.0, 158.0), swung, rest)     # still oscillating
+    assert steady_new_pose((104.5, -40.5, 160.0), swung, rest)         # settled somewhere new
