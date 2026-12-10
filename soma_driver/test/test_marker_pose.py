@@ -128,8 +128,10 @@ def test_the_depth_plane_picks_the_unflipped_solution():
     assert mp.pick_solution([face, flipped], depth_normal) == 0
 
 
-def test_a_reading_is_refused_when_its_face_disagrees_with_the_depth():
-    assert mp.usable(0.2, {'depth_angle_deg': 3.0}) is None
-    assert mp.usable(0.2, {'depth_angle_deg': None}) is None
-    assert 'depth plane' in mp.usable(0.2, {'depth_angle_deg': 31.0})
-    assert 'reprojection' in mp.usable(1.4, {'depth_angle_deg': 2.0})
+def test_depth_refuses_a_reading_only_when_the_corners_fit_both_poses():
+    assert mp.usable(0.2, {'depth_angle_deg': 3.0, 'ambiguous': True}) is None
+    assert mp.usable(0.2, {'depth_angle_deg': None, 'ambiguous': True}) is None
+    assert 'two poses' in mp.usable(0.2, {'depth_angle_deg': 31.0, 'ambiguous': True})
+    # the corners settled it (0.2 against 2.4 px): spoiled depth does not throw it away
+    assert mp.usable(0.2, {'depth_angle_deg': 52.0, 'ambiguous': False}) is None
+    assert 'reprojection' in mp.usable(1.4, {'depth_angle_deg': 2.0, 'ambiguous': False})

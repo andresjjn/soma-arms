@@ -149,6 +149,15 @@ def depth_plane(corners_px, depth, lens, shrink=0.8, most=1500):
     return n, m, rms, int(keep.sum())
 
 
+# The two poses of a square both fit its corners only when the card is seen
+# nearly face on or small; otherwise the wrong one misses by pixels. Depth
+# decides only between two that fit within this much of each other: on
+# 2026-12-10 the depth inside the card was spoiled by the arm in the
+# stereo pair's view when the shoulder and elbow swung it inward, and
+# readings the corners alone settled (0.2 against 2.4 px) were thrown away.
+AMBIGUOUS_PX = 0.6
+
+
 def pick_solution(normals_cam, depth_normal):
     """Index of the pose whose face normal is closest to the depth plane's."""
     scores = [abs(sum(a * b for a, b in zip(n, depth_normal))) for n in normals_cam]
@@ -174,20 +183,25 @@ def marker_in_robot(corners_px, side_mm, cal, lens, depth=None):
         proj, _ = cv2.projectPoints(obj, rv, tv, np.eye(3), None)
         err = lens[0][0] * float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - rays) ** 2, axis=1))))
         sols.append((cv2.Rodrigues(rv)[0], tv.ravel(), err))
-    pick, extra = 0, {'solution': 'lowest reprojection, no depth', 'depth_dz_mm': None,
-                      'depth_angle_deg': None, 'other_reproj_px': sols[1][2] if len(sols) > 1 else None}
+    sols.sort(key=lambda s: s[2])
+    pick, extra = 0, {'solution': 'lowest reprojection', 'depth_dz_mm': None, 'depth_angle_deg': None,
+                      'ambiguous': False, 'other_reproj_px': sols[1][2] if len(sols) > 1 else None}
+    ambiguous = len(sols) > 1 and sols[1][2] - sols[0][2] < AMBIGUOUS_PX
     plane = depth_plane(corners_px, depth, lens) if depth is not None else None
     if plane is not None:
         dn, dm, drms, dpts = plane
-        pick = pick_solution([s[0][:, 2] for s in sols], dn)
+        if ambiguous:                            # the corners cannot tell: the depth does
+            pick = pick_solution([s[0][:, 2] for s in sols], dn)
+            extra['solution'] = f'depth plane ({dpts} points, rms {drms:.1f} mm), the corners fit both'
         rm, tv, _ = sols[pick]
         cos = abs(float(rm[:, 2] @ dn))
         ray = tv / np.linalg.norm(tv)            # line of sight to the marker's center
         along = float(dm @ dn) / float(ray @ dn) # where that line meets the depth plane
-        extra.update(solution=f'depth plane ({dpts} points, rms {drms:.1f} mm)',
-                     depth_dz_mm=along - float(np.linalg.norm(tv)),
-                     depth_angle_deg=math.degrees(math.acos(min(1.0, cos))))
+        extra.update(depth_dz_mm=along - float(np.linalg.norm(tv)),
+                     depth_angle_deg=math.degrees(math.acos(min(1.0, cos))), ambiguous=ambiguous)
         extra['other_reproj_px'] = sols[1 - pick][2] if len(sols) > 1 else None
+    elif ambiguous:
+        extra.update(solution='lowest reprojection, the corners fit both and no depth', ambiguous=True)
     rm, tv, reproj = sols[pick]
     r = np.array(cal['pose']['R'])
     t = np.array(cal['pose']['t_mm'])
@@ -360,8 +374,8 @@ def usable(reproj, extra):
     if reproj > MAX_WATCH_REPROJ_PX:
         return f'reprojection {reproj:.2f} px'
     a = extra.get('depth_angle_deg')
-    if a is not None and a > MAX_DEPTH_ANGLE_DEG:
-        return f'face {a:.0f} deg off the depth plane'
+    if extra.get('ambiguous') and a is not None and a > MAX_DEPTH_ANGLE_DEG:
+        return f'the corners fit two poses and neither agrees with the depth (face {a:.0f} deg off)'
     return None
 
 
