@@ -147,10 +147,12 @@ def test_drift_survives_a_missed_corner_dot():
 
 
 def test_the_cube_marker_sits_centered_on_the_cube_reaching_outboard():
+    def flat(corners):                     # pytest.approx refuses nested tuples on newer pytest
+        return [v for corner in sorted(corners) for v in corner]
     left = dc.cube_marker_corners((115.0, 20.0), 'left', 100.0, 70.0)
-    assert sorted(left) == pytest.approx(sorted([(130.0, 35.0), (130.0, 105.0), (200.0, 105.0), (200.0, 35.0)]))
+    assert flat(left) == pytest.approx(flat([(130.0, 35.0), (130.0, 105.0), (200.0, 105.0), (200.0, 35.0)]))
     right = dc.cube_marker_corners((115.0, -20.0), 'right', 100.0, 70.0)
-    assert sorted(right) == pytest.approx(sorted([(130.0, -105.0), (130.0, -35.0), (200.0, -35.0), (200.0, -105.0)]))
+    assert flat(right) == pytest.approx(flat([(130.0, -105.0), (130.0, -35.0), (200.0, -35.0), (200.0, -105.0)]))
     with pytest.raises(ValueError):
         dc.cube_marker_corners((0.0, 0.0), 'middle', 100.0, 70.0)
     with pytest.raises(ValueError):
