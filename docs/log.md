@@ -1371,5 +1371,13 @@ stripped). The arms do not move in it; the voice has no way to them.
   cannot see this, since it judges each joint alone. dz for the yaw step
   reads high for a 14 deg swing (about 6 mm expected), likely the card's
   tilt; the directions are the result, not the magnitudes.
-- Pending before the model changes: the elbow and the wrist pitch, the
-  same way, and one joint on the left arm to confirm the mirror.
+- The elbow and the wrist pitch, the same way: dy +32.9 and +12.5 mm,
+  dx under 1.5, back to rest within 2 mm. Elbow, shoulder and wrist pitch
+  all swing the arm sideways toward the robot's center, with the card's
+  travel falling as the joint nears it (48, 33, 12.5 mm: lever arms of
+  about 190, 130 and 50 mm for 0.25 rad). So J2 to J4 are parallel to
+  each other, front-back, and J1 is perpendicular to them, lateral. The
+  URDF (every planar `<axis>` is `0 0 side`, one direction for all four)
+  and `kinematics.py` share the wrong assumption.
+- Pending: one joint on the left arm to confirm the mirror, then the
+  model: J1 tilts the plane of a 3R chain (J2 to J4) forward.
