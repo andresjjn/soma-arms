@@ -21,6 +21,7 @@ which is raised again once the joint is back at 0.0. The CLI that
 publishes lives in joint_probe_cli.py; this module never arms anything.
 """
 import math
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -145,7 +146,7 @@ def run(walk: Walk,
                 sleep(settle_time_s({name: target}, {name: at}) + SETTLE_MARGIN_S)
                 at = target
             expected = -math.degrees(target)
-            log(f'\n  commanded {target:+.2f} rad: nominal {expected:+.1f} deg forward')
+            log(f'\n  {time.strftime("%H:%M:%S")} commanded {target:+.2f} rad: nominal {expected:+.1f} deg forward')
             while True:
                 answer = parse_reading(ask(PROMPT), expected)
                 if answer is None:

@@ -87,3 +87,10 @@ def test_watch_logs_a_pose_only_once_it_holds_still_at_a_new_place():
     swung = (104.0, -40.0, 160.0)
     assert not steady_new_pose((108.0, -48.0, 158.0), swung, rest)     # still oscillating
     assert steady_new_pose((104.5, -40.5, 160.0), swung, rest)         # settled somewhere new
+
+
+def test_watch_logs_the_return_to_rest_after_the_arm_was_away():
+    from marker_pose import steady_new_pose
+    rest = (100.0, -90.0, 150.0)
+    assert not steady_new_pose((100.4, -90.0, 150.0), rest, rest, moved=False)
+    assert steady_new_pose((100.4, -90.0, 150.0), rest, rest, moved=True)

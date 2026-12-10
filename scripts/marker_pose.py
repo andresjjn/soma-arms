@@ -130,12 +130,14 @@ def marker_in_robot(corners_px, side_mm, cal, lens):
     return tuple(float(v) for v in center), tuple(float(v) for v in normal), reproj, rot
 
 
-def steady_new_pose(prev, now, last_logged, still_mm: float = 1.5, new_mm: float = 5.0) -> bool:
+def steady_new_pose(prev, now, last_logged, moved: bool = False,
+                    still_mm: float = 1.5, new_mm: float = 5.0) -> bool:
     """Watch mode: True when the marker held still between two readings
-    (an arm that oscillates is not read) and sits at a place not logged yet."""
+    (an arm that oscillates is not read) and either sits at a place not
+    logged yet or has been away since the last line (a return to rest)."""
     if prev is None or math.dist(prev, now) > still_mm:
         return False
-    return last_logged is None or math.dist(last_logged, now) > new_mm
+    return last_logged is None or moved or math.dist(last_logged, now) > new_mm
 
 
 def log_row(marker_id, center, fwd, left, tip, reproj, path) -> None:
@@ -155,6 +157,7 @@ def log_row(marker_id, center, fwd, left, tip, reproj, path) -> None:
 def watch(args, cal, lens, path, capture, detect_markers) -> int:
     """Read the marker over and over; log it once each time it settles at a new place."""
     prev = last = first = None
+    moved = False
     n = 0
     print(f'watching marker {args.marker_id}: one line per new still pose, Ctrl-C to stop')
     try:
@@ -162,18 +165,20 @@ def watch(args, cal, lens, path, capture, detect_markers) -> int:
             frame, _, _ = capture(seconds=0.5)
             found = detect_markers(frame)
             if args.marker_id not in found:
-                print(f'  marker {args.marker_id} not in view', flush=True)
+                print(f'{time.strftime("%H:%M:%S")}   marker {args.marker_id} not in view', flush=True)
                 prev = None
                 continue
             center, normal, reproj, _ = marker_in_robot(found[args.marker_id], args.marker_mm, cal, lens)
-            if steady_new_pose(prev, center, last):
+            if last is not None and math.dist(last, center) > 5.0:
+                moved = True
+            if steady_new_pose(prev, center, last, moved):
                 fwd, left = tilt_components_deg(normal)
                 log_row(args.marker_id, center, fwd, left, None, reproj, path)
                 first = first or center
                 d = [a - b for a, b in zip(center, first)]
-                print(f'POSE {n}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm  '
+                print(f'{time.strftime("%H:%M:%S")} POSE {n}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm  '
                       f'(from pose 0: dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f})', flush=True)
-                last, n = center, n + 1
+                last, n, moved = center, n + 1, False
             prev = center
     except KeyboardInterrupt:
         print(f'\n{n} pose(s) logged: {LOG}')
