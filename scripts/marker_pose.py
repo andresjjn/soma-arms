@@ -247,6 +247,8 @@ class Rig:
         got = {name: [] for name in self.q}
         end = time.time() + seconds
         while time.time() < end or any(len(v) < 3 for v in got.values()):
+            if time.time() > end + 5.0:
+                raise RuntimeError(f'no frames for 5 s: {[(k, len(v)) for k, v in got.items()]}')
             for name, q in self.q.items():
                 m = q.tryGet()
                 if m is not None:
@@ -363,24 +365,53 @@ def usable(reproj, extra):
     return None
 
 
-def watch(args, cal, lens, path, rig, detect_markers) -> int:
-    """Read the marker over and over; log it once each time it settles at a new place."""
+ERRORS = '/tmp/soma_cam/watch_errors.log'
+
+
+def watch(args, cal, lens, path, open_rig, detect_markers) -> int:
+    """Read the marker over and over; log it once each time it settles at a
+    new place. Only Ctrl-C stops it: a failed reading is reported, written
+    to ERRORS, and the camera is reopened (2026-12-10: the first watch of
+    the session ended by itself after the yaw walk, its message lost)."""
     prev = last = first = first_rot = None
     moved = False
     n = 0
+    rig = open_rig()
     print(f'watching marker {args.marker_id}: one line per new still pose, Ctrl-C to stop')
     try:
         while True:
-            frame, depth = rig.read(0.5)
+            try:
+                frame, depth = rig.read(0.5)
+            except Exception as exc:                # noqa: BLE001  the camera dropped: reopen it
+                note_error('camera', exc)
+                prev = None
+                try:
+                    rig.close()
+                except Exception:                   # noqa: BLE001
+                    pass
+                time.sleep(2.0)
+                rig = open_rig()
+                continue
             now = time.strftime('%H:%M:%S')
-            found = detect_markers(frame)
+            try:
+                found = detect_markers(frame)
+            except Exception as exc:                # noqa: BLE001
+                note_error('detection', exc)
+                continue
             if args.marker_id not in found:
                 print(f'{now}   marker {args.marker_id} not in view', flush=True)
                 prev = None
                 continue
-            center, normal, reproj, rot, extra = marker_in_robot(
-                found[args.marker_id], args.marker_mm, cal, lens, depth)
-            why = usable(reproj, extra)
+            try:
+                center, normal, reproj, rot, extra = marker_in_robot(
+                    found[args.marker_id], args.marker_mm, cal, lens, depth)
+                why = usable(reproj, extra)
+                if not why:
+                    fwd, left = tilt_components_deg(normal)
+            except Exception as exc:                # noqa: BLE001
+                note_error('pose', exc)
+                prev = None
+                continue
             if why:
                 print(f'{now}   reading discarded: {why}', flush=True)
                 prev = None
@@ -388,7 +419,6 @@ def watch(args, cal, lens, path, rig, detect_markers) -> int:
             if last is not None and math.dist(last, center) > 5.0:
                 moved = True
             if steady_new_pose(prev, center, last, moved):
-                fwd, left = tilt_components_deg(normal)
                 log_row(args.marker_id, center, rot, fwd, left, None, reproj, extra, path)
                 if first is None:
                     first, first_rot = center, rot
@@ -404,7 +434,22 @@ def watch(args, cal, lens, path, rig, detect_markers) -> int:
             prev = center
     except KeyboardInterrupt:
         print(f'\n{n} pose(s) logged: {LOG}')
+    finally:
+        try:
+            rig.close()
+        except Exception:                           # noqa: BLE001
+            pass
     return 0
+
+
+def note_error(where, exc) -> None:
+    """Print a failed reading and keep it in ERRORS with its traceback."""
+    import traceback
+    now = time.strftime('%H:%M:%S')
+    print(f'{now}   {where} failed: {exc!r} (the watch goes on; details in {ERRORS})', flush=True)
+    os.makedirs(os.path.dirname(ERRORS), exist_ok=True)
+    with open(ERRORS, 'a') as f:
+        f.write(f'--- {time.strftime("%Y-%m-%d %H:%M:%S")} {where}\n{traceback.format_exc()}\n')
 
 
 def depth_check(cal, lens, rig) -> int:
@@ -467,12 +512,12 @@ def main(argv=None) -> int:
         cal = json.load(f)
     lens = (tuple(cal['lens_raw_1080p']['fxfycxcy']), cal['lens_raw_1080p']['dist'])
 
+    if args.watch:
+        return watch(args, cal, lens, path, lambda: Rig(depth=not args.no_depth), detect_markers)
     rig = Rig(depth=not args.no_depth)
     try:
         if args.depth_check:
             return depth_check(cal, lens, rig)
-        if args.watch:
-            return watch(args, cal, lens, path, rig, detect_markers)
         frame, depth = rig.read(args.seconds or (3.0 if args.save_rest else 1.0))
     finally:
         rig.close()
