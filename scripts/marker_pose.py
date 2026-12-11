@@ -22,7 +22,8 @@ some 7 mm of z, so the size is the one number to get right.
 face, along the tool. The marker's own tilt says which way "down the
 tool" is, so a gripper that leans does not drag the tip estimate with it.
 
-Each reading is appended to /tmp/soma_cam/marker_poses.csv.
+Each reading is appended to marker_poses.csv in the repo's .soma_cam
+folder (not /tmp: a reboot wiped the rest reference on 2026-12-11).
 
 The fingertip, camera only (2026-12-10): with the arm hanging, save the
 card's offset once, from where the model anchors the hanging tip (plumb
@@ -49,9 +50,10 @@ import time
 import warnings
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG = '/tmp/soma_cam/marker_poses.csv'   # since 2026-12-10: rotation and depth columns
-REST = '/tmp/soma_cam/marker_rest.json'
-LATEST = '/tmp/soma_cam/marker_latest.json'   # read by the touch test (jetson_driver.sh mounts it)
+LIVE = os.path.join(REPO, '.soma_cam')             # survives a reboot, git ignores it
+LOG = os.path.join(LIVE, 'marker_poses.csv')       # since 2026-12-10: rotation and depth columns
+REST = os.path.join(LIVE, 'marker_rest.json')
+LATEST = os.path.join(LIVE, 'marker_latest.json')  # read by the touch test (jetson_driver.sh mounts it)
 
 
 # ---------------------------------------------------------------- pure
@@ -432,7 +434,7 @@ def usable(reproj, extra):
     return None
 
 
-ERRORS = '/tmp/soma_cam/watch_errors.log'
+ERRORS = os.path.join(LIVE, 'watch_errors.log')
 
 
 def watch(args, cal, lens, path, open_rig, detect_markers) -> int:

@@ -25,8 +25,8 @@ from .kinematics import MODEL
 from .player import fresh_input
 from .sign_check import not_at_zero
 from .touch_test import (CAMERA_LATEST, UnwindInterrupted, arm_home, camera_is_live, camera_tip,
-                         parse_cli, plan_dabs, plan_trials, read_camera, run_dabs, run_trials,
-                         summarize, write_csv)
+                         parse_cli, plan_dabs, plan_trials, read_camera, results_dir, run_dabs,
+                         run_trials, summarize, write_csv)
 
 READY_TIMEOUT_S = 5.0
 
@@ -75,7 +75,8 @@ def main() -> None:
             trials = plan_dabs(options.arm, options.dab, options.surface, options.pen,
                                options.box_near, phi_deg=options.tilt, y_mm=options.y)
         else:
-            trials = plan_trials(options.arm, options.parsed_points, phi_deg=options.tilt)
+            trials = plan_trials(options.arm, options.parsed_points, phi_deg=options.tilt,
+                                 lean_deg=options.lean)
     except ValueError as exc:
         print(f'REFUSED, nothing was commanded: {exc}')
         sys.exit(2)
@@ -139,7 +140,7 @@ def main() -> None:
     print(summarize(results))
     if results:
         stamp = datetime.now().strftime('%Y-%m-%d_%H%M')
-        out_path = options.csv or Path(f'calibration/touch_test_{stamp}_{options.arm}.csv')
+        out_path = options.csv or results_dir() / f'touch_test_{stamp}_{options.arm}.csv'
         write_csv(out_path, results)
         print(f'csv written to {out_path}')
 

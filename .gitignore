@@ -19,4 +19,7 @@ venv/
 # OS
 .DS_Store
 firmware/eyes/preview.png
+
+# the camera watcher's live files (scripts/marker_pose.py)
+.soma_cam/
 firmware/eyes/rec/

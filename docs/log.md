@@ -1528,8 +1528,9 @@ stripped). The arms do not move in it; the voice has no way to them.
 - Fixed: the watcher gives one reading every 3 to 4 s on the Jetson, not
   every 0.5 s. The touch test waited for three readings within 8 s and
   never had them; it now takes two that agree within 2 mm, within 20 s.
-- The run's CSV stays on the Jetson:
-  `calibration/touch_test_2026-12-11_0128_left.csv` (container time, UTC).
+- The run's CSV is lost (checked 2026-12-11): the touch test writes it
+  inside the container, which was recreated. The table above is the
+  record.
 
 ## 2026-12-10, the hand-off written (nothing moved)
 
@@ -1546,3 +1547,20 @@ stripped). The arms do not move in it; the voice has no way to them.
 - Vision grasp is not next: the camera sees ArUco cards, not pencils,
   the arm does not reach below 40 mm over the plate, and the 6 to 9 mm
   height error found today matters for a 7 mm object.
+
+## 2026-12-11, what the Jetson's reboot broke (nothing moved)
+
+- `/tmp/soma_cam` is wiped on power off: the rest reference was lost and
+  the container, which came back by itself, held a dead mount. The
+  watcher's live files moved to the repo's `.soma_cam` (git ignores it);
+  inside the container the path is the same, read-only.
+- The touch test's CSV was written inside the container and died with it.
+  It now goes to the repo's `calibration/`, wherever it is launched from.
+- Gate 1 stayed open over the night of 2026-12-10 (driver disarmed):
+  `jetson_driver.sh close` is not `closed`, it was refused, and nobody
+  saw the refusal. `close` now means closed; `open` gets no alias. Gate 1
+  was closed on 2026-12-11 and read back: `allow_real:=false`, MOCK,
+  DISARMED.
+- `soma_touch_test --lean 0` holds the tool straight: for asking whether
+  the tip is really 7 mm high or the card reads high.
+- Suite: 893 passed, 12 skipped.

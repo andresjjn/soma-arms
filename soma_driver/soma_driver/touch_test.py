@@ -130,6 +130,9 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
     ap.add_argument('--tilt', type=float, default=0.0,
                     help='tool angle in its plane, degrees, outboard positive (default: 0, '
                          f'leaning up to {TOUCH_LEAN_DEG:g} either way when needed)')
+    ap.add_argument('--lean', type=float, default=TOUCH_LEAN_DEG,
+                    help='how far the tool may lean from --tilt in its plane, degrees; 0 holds it '
+                         f'(default {TOUCH_LEAN_DEG:g})')
     ap.add_argument('--dwell', type=float, default=None,
                     help='override settle wait in seconds (default: auto from ramp)')
     ap.add_argument('--no-camera', action='store_true',
@@ -154,7 +157,7 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                     help='hand-off: where the object is handed over, mm (default 110,+-81,100)')
     ap.add_argument('--drop', default=None, metavar='X,Y,Z',
                     help='hand-off: where it is let go, mm (default 140,+-130,140)')
-    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv', '--no-camera',
+    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--lean', '--dwell', '--csv', '--no-camera',
                    '--dab', '--y', '--surface', '--box-near', '--pen', '--step',
                    '--handoff', '--take', '--drop'}
     raw_points: list[str] = []
@@ -177,6 +180,8 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
         args.points = raw_points
     if not math.isfinite(args.tilt):
         ap.error('--tilt must be finite')
+    if not 0.0 <= args.lean <= TOUCH_LEAN_DEG:
+        ap.error(f'--lean must be between 0 and {TOUCH_LEAN_DEG:g} degrees')
     if args.dwell is not None and (not math.isfinite(args.dwell) or args.dwell <= 0.0):
         ap.error('--dwell must be > 0')
     if args.dab is not None:
@@ -416,7 +421,7 @@ def _unwind_home(home: dict[str, float], walked: list[dict[str, float]],
 # scripts/marker_pose.py --watch keeps its newest usable reading of the
 # card on the gripper in CAMERA_LATEST (atomic replace, epoch seconds),
 # with the fingertip once the card's offset was saved at the hang
-# (--save-rest). jetson_driver.sh mounts /tmp/soma_cam read-only into the
+# (--save-rest). jetson_driver.sh mounts the repo's .soma_cam here, read-only, in the
 # driver's container, where this runs. Epoch seconds are the same in the
 # container (UTC) and on the host (UTC-5): only the display differs.
 CAMERA_LATEST = '/tmp/soma_cam/marker_latest.json'
@@ -539,6 +544,14 @@ def run_trials(trials: list[TrialPlan], side: str, publish, sleep, ask, out,
     finally:
         _unwind_home(home, walked, publish, sleep, out, dwell)
     return results
+
+
+def results_dir() -> Path:
+    """The repo's calibration folder. In the driver's container the working
+    directory is not the repo, and a CSV written there died with the
+    container (2026-12-10)."""
+    repo = Path(__file__).resolve().parents[2]
+    return (repo if (repo / 'calibration').is_dir() else Path.cwd()) / 'calibration'
 
 
 def write_csv(path: Path, results: list[TrialResult]) -> None:

@@ -35,7 +35,7 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG = '/tmp/soma_cam/marker_poses.csv'
+LOG = os.path.join(REPO, '.soma_cam', 'marker_poses.csv')   # marker_pose.py's
 AXES = os.path.join(REPO, 'calibration', 'axes')
 
 

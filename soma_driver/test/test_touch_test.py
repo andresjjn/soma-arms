@@ -269,3 +269,16 @@ def test_with_the_camera_nothing_is_typed_and_a_blind_camera_falls_back(dims):
     assert results[0].error_mm == pytest.approx(math.sqrt(3.0))
     assert sum('measured' in a for a in asked) == 1                      # only for the blind one
     assert any('no steady fingertip' in s for s in said)
+
+
+def test_lean_zero_holds_the_tool_straight_and_results_land_in_the_repo(dims):
+    from soma_driver.touch_test import results_dir
+    opts = parse_cli(['--arm', 'left', '--points', '50,60', '--lean', '0'])
+    assert opts.lean == 0.0 and opts.parsed_points == [(50.0, 60.0)]
+    t, = plan_trials('left', opts.parsed_points, dims=dims, lean_deg=opts.lean)
+    assert t.phi_deg == pytest.approx(0.0, abs=1e-6)
+    leaning, = plan_trials('left', opts.parsed_points, dims=dims)
+    assert abs(leaning.phi_deg) > 10.0
+    with pytest.raises(SystemExit):
+        parse_cli(['--lean', '45'])
+    assert results_dir() == Path(__file__).resolve().parents[2] / 'calibration'

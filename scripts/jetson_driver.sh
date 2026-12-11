@@ -19,8 +19,11 @@
 set -euo pipefail
 
 case "${1:-}" in
-  closed) allow=false ;;
-  open)   allow=true ;;
+  # 'close' too: on 2026-12-10 that typo was refused, the refusal went
+  # unseen, and gate 1 stayed open over the night. Only the safe side gets
+  # an alias.
+  closed|close) allow=false ;;
+  open)         allow=true ;;
   *) echo "usage: $0 closed|open   (gate 1, the allow_real launch parameter)" >&2
      exit 2 ;;
 esac
@@ -40,16 +43,18 @@ if docker inspect soma_driver >/dev/null 2>&1; then
 fi
 
 # The camera watcher (scripts/marker_pose.py --watch, on the host) keeps its
-# newest fingertip in /tmp/soma_cam; the touch test reads it from inside the
-# container, read-only. Made here first, as this user: if docker made it, it
-# would be root's and the watcher could not write to it.
-mkdir -p /tmp/soma_cam
+# newest fingertip in the repo's .soma_cam; the touch test reads it inside the
+# container as /tmp/soma_cam, read-only. Made here first, as this user: if
+# docker made it, it would be root's and the watcher could not write to it.
+# Not the host's /tmp: a reboot wipes it and leaves this mount dead, with the
+# container still running (2026-12-11).
+mkdir -p "$repo/.soma_cam"
 
 docker run -d --name soma_driver --network host --ipc host \
   --restart unless-stopped --memory 1g \
   --device /dev/i2c-7:/dev/i2c-7 \
-  -v /tmp/soma_cam:/tmp/soma_cam:ro \
+  -v "$repo/.soma_cam":/tmp/soma_cam:ro \
   -v "$repo":/ros2_ws/src/soma-arms -w /ros2_ws soma_driver \
   bash -c "source /opt/ros/humble/setup.bash && cd /ros2_ws && colcon build --symlink-install && source install/setup.bash && ros2 launch soma_driver driver.launch.py allow_real:=$allow" >/dev/null
 
-echo "soma_driver recreated with gate 1 ${1} (allow_real:=$allow). It boots MOCK and DISARMED; wait for 'SOMA driver up' in: docker logs -f soma_driver"
+echo "soma_driver recreated with gate 1 $([ "$allow" = true ] && echo OPEN || echo closed) (allow_real:=$allow). It boots MOCK and DISARMED; wait for 'SOMA driver up' in: docker logs -f soma_driver"

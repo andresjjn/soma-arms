@@ -95,3 +95,12 @@ def test_the_script_and_the_compose_file_describe_the_same_container():
         assert f'--device {device}' in script
     compose_cmd = ' '.join(svc['command'].split()).replace('${ALLOW_REAL:-false}', '$allow')
     assert compose_cmd.strip('"').replace('bash -c "', '') in ' '.join(script.split())
+
+
+def test_close_is_closed_and_the_camera_folder_outlives_a_reboot(tmp_path):
+    done, calls = run(tmp_path, 'close', exists=False)          # the typo of 2026-12-10
+    assert done.returncode == 0, done.stderr
+    assert 'allow_real:=false' in calls[-1] and 'gate 1 closed' in done.stdout
+    mount = calls[-1].split(':/tmp/soma_cam:ro')[0].split()[-1]
+    assert mount.endswith('/.soma_cam') and Path(mount).is_dir()
+    assert not mount.startswith('/tmp/soma_cam')
