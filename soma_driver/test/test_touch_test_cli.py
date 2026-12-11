@@ -161,19 +161,20 @@ def test_walks_writes_csv_and_returns_home(monkeypatch, capsys, tmp_path):
     csv_path = tmp_path / 'touch.csv'
     handlers = run_main(
         monkeypatch, ros,
-        ['--arm', 'left', '--points', '-30,50', '--csv', str(csv_path)],
-        answers=['', '-28.5 31.0'],
+        ['--arm', 'left', '--points', '60,60', '--csv', str(csv_path)],
+        answers=['', '61.5 59.0'],
     )
     assert ros.init_kwargs == {'signal_handler_options': 'NO'}
     assert set(handlers) == {signal.SIGTERM, signal.SIGHUP}
-    assert len(ros.published) == 2
+    # out along the route in steps, then back home along it
+    assert len(ros.published) > 2 and ros.published[0] != arm_home('left')
     assert ros.published[-1] == arm_home('left')
     assert ros.shut_down
 
     rows = list(csv.DictReader(csv_path.open()))
     assert len(rows) == 1
-    assert rows[0]['requested_x_mm'] == '-30.00'
-    assert rows[0]['reached_x_mm'] == '-28.50'
+    assert rows[0]['requested_x_mm'] == '60.00'
+    assert rows[0]['reached_x_mm'] == '61.50'
     assert 'mean error' in capsys.readouterr().out
 
 

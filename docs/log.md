@@ -1381,3 +1381,85 @@ stripped). The arms do not move in it; the voice has no way to them.
   and `kinematics.py` share the wrong assumption.
 - Pending: one joint on the left arm to confirm the mirror, then the
   model: J1 tilts the plane of a 3R chain (J2 to J4) forward.
+
+## 2026-12-10, every axis fitted by the camera, and the model rebuilt on them
+
+- Method: `marker_pose.py --watch` read card 7 on the gripper while
+  `soma_joint_probe` stepped one joint at a time; `scripts/axis_fit.py`
+  fitted each joint's axis (direction, a point on it, and the real angle
+  turned per commanded radian) from the card's full poses. Depth now
+  decides only when the card's corners fit both pose solutions within
+  0.6 px (d7c2fd9): the first rule threw away good readings whenever the
+  arm itself spoiled the depth around the card. Walks: right yaw,
+  shoulder, elbow and wrist pitch; left yaw and shoulder (the mirror is
+  confirmed, so the left elbow and wrist were not needed). Robot frame,
+  mm; the axis direction is the one a positive command turns about. The
+  fits and the day's pose log are in `calibration/axes/`.
+
+  | axis | direction | through | real rad per commanded rad | rms (mm) |
+  |---|---|---|---|---|
+  | right yaw | (+0.027, -1, +0.008) | (7, -81, 337) | 0.993 | 1.9 |
+  | right shoulder | (+0.994, -0.016, -0.111) | (113, -83, 344) | 0.870 | 0.8 |
+  | right elbow | (+0.995, -0.021, -0.097) | (101, -74, 256) | 0.903 | 2.9 |
+  | right wrist pitch | (+0.995, -0.015, -0.098) | (93, -80, 177) | 0.938 | 0.8 |
+  | left yaw | (0, -0.999, -0.037) | (0, 88, 338) | 0.945 | 3.6 |
+  | left shoulder | (-0.990, -0.050, +0.130) | (122, 116, 328) | 0.855 | 2.1 |
+
+- The structure: J1 (yaw) turns about a lateral axis through the disc
+  center, a negative command swings the arm forward. Shoulder, elbow and
+  wrist pitch are parallel to each other within 0.3 to 0.8 deg and
+  perpendicular to J1 (87.6 deg right, 87.4 left; common perpendicular
+  18 mm right, 5 mm left), and a negative command swings the arm inward,
+  the hug. Each arm is a classic articulated arm laid on its side: J1
+  tilts the plane of a planar 3R chain. The chain's axes tilt 5.6 to
+  7.5 deg below horizontal going forward: `chain_pitch` 0.105 rad (6 deg),
+  the plane hangs back of J1's frame.
+- Lengths: the camera puts the right shoulder to elbow axes 88.5 mm apart
+  (caliper 80) and elbow to wrist 79.6 (caliper 76). The code keeps the
+  caliper: with it, fitting only where the card sits on the gripper,
+  the new model explains every camera pose of the day, right 24 poses
+  3.3 mm rms (worst 8.5), left 10 poses 5.2 mm rms (worst 8.5). The old
+  planar model misses the shoulder walk alone by about 45 mm. The camera
+  reads the J1 axis 10 mm higher than the tape's `mount_h` 327.2; the
+  tape and the plumbed hanging tip (x 23, z 40) anchor the model, the
+  camera's relative motions shape it. The left arm came back to rest
+  7 mm from where it started: gear play, the largest error left.
+- Open, and measured, not assumed: the real angle per commanded radian
+  is 0.855 to 0.870 at the shoulders (both arms agree), 0.90 and 0.94 at
+  the right elbow and wrist, against the 2026-10-26 phone-level scales in
+  SERVO_MAP. Applied in the fit above it lowers the rms to 2.7 mm right
+  and 3.9 left. SERVO_MAP is NOT changed: every walk went one way, out of
+  the hang, so gear play and scale are mixed in these numbers. The
+  camera's check of the touch test's own poses decides.
+- Code (`kinematics.py`, `soma_arm.xacro`, `dimensions.yaml`): the FK and
+  IK are 3D; the IK sets J1 from the plane constraint (two branches),
+  then solves the 3R chain, and the in-plane tool angle is the
+  redundancy (the tool may lean up to 30 deg). The URDF's chain joints
+  turn about `0 -1 0` in a frame pitched `chain_pitch`; the URDF and the
+  kinematics agree within 1.5 mm over random poses (test). New safety
+  checks: gravity torque on all four joints (the shoulder now carries the
+  arm's sideways lever), the forearm and tool kept out of the central
+  box, and nothing more than 20 mm past the center line, toward the
+  other arm.
+- The center-line check caught a real hazard in planning: one
+  joint-space move home from (60, 81, 60) swings the left tool 20 mm
+  past the center line, because each joint ramps on its own clock. The
+  touch test and the dab now publish small steps, every joint in
+  proportion (0.05 rad at most) out of the hang, straight lines in space
+  every 5 mm over the box, each step checked at 50 Hz both ways.
+- Reach, fingertip 60 mm over the plate (`scripts/workspace_map.py`,
+  `docs/workspace_map.svg`): on its lane the left arm reaches x 43 to
+  107, the right -19 to 107 (the left yaw cannot swing back: its stop
+  sits 0.034 rad behind home); across, at x 80, the left covers y 7 to
+  156 and the right mirrors it. The v0.3 deck's three pockets at -70, 0
+  and +70 along a lane do not fit any more; an arm now reaches an area,
+  so the pockets can be laid out across it. Redraw before cutting.
+- Tests changed with the hardware fact, said here as the rules ask: the
+  planar FK, IK and reach numbers in `test_kinematics.py` and
+  `test_workspace_map.py` are rewritten; the touch tests use points the
+  arm reaches (the old `(-30, 50)` lies behind the left yaw's stop) and
+  check the routes; the homography bridge no longer refuses a point off
+  its lane (the 5 mm lane limit is an option) and refuses the center
+  band instead. Suite: 876 passed, 12 skipped.
+- Next: with Andres arming, the camera reads the card at the touch
+  test's first poses (predicted against measured), then the touch test.

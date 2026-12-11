@@ -1,4 +1,4 @@
-"""Pixel-to-deck homography and lane-to-IK bridge for SOMA (v0.3).
+"""Pixel-to-deck homography and deck-to-IK bridge for SOMA (v0.3).
 
 PURE module (no ROS, no OpenCV): runs under pytest on any machine.
 
@@ -10,12 +10,19 @@ Fits a normalized 2D projective transform (DLT) from 4+ image points
 Safety invariants:
   - Rejects fewer than 4 points, non-finite coordinates, collinear/degenerate
     point sets, and projective horizon singularities (w <= 0).
-  - Refuses points outside either arm's vertical plane (dead zone between
-    the two lanes or outboard beyond max_lateral_error_mm): planar arms
-    cannot correct lateral error.
-  - Delegates pose solving to kinematics.solve_pose(), which enforces
-    SERVO_MAP soft limits, plate clearance, elbow curl floor, and base
-    torque limits.
+  - Refuses points within CENTER_BAND_MM of the center line: which arm
+    should go there is a decision, not a default.
+  - Delegates pose solving to kinematics.solve_pose(), in 3D, which
+    enforces SERVO_MAP soft limits, plate clearance, the elbow curl floor,
+    the torque on every joint, the box keep-out and the center line.
+
+Until 2026-12-10 the model held each arm to the vertical plane of its
+lane, and this bridge refused any point more than 5 mm off a lane: a
+planar arm misses by exactly its offset. The column camera then measured
+the shoulder, elbow and wrist pitch swinging the arm sideways
+(kinematics.py), so an arm reaches an area of the deck. The lane limit
+stays as an option (max_lateral_error_mm) for callers that want the v0.3
+pockets only.
 """
 import json
 import math
@@ -26,7 +33,7 @@ import numpy as np
 
 from .kinematics import (
     ELBOW_CURL_FLOOR_RAD,
-    MAX_BASE_TORQUE_KGCM,
+    MAX_JOINT_TORQUE_KGCM,
     MIN_CLEARANCE_Z_M,
     SIDES,
     lane_y,
@@ -34,10 +41,14 @@ from .kinematics import (
     solve_pose,
 )
 
-# A planar arm cannot correct any error out of its plane, so a point off the
-# lane is missed by exactly its offset. v0.3 accepts 5 mm at the pocket
-# center: more than that here would plan a touch that cannot pass.
-DEFAULT_MAX_LATERAL_ERROR_MM = 5.0
+# No lane limit by default since 2026-12-10 (see the module docstring).
+DEFAULT_MAX_LATERAL_ERROR_MM = None
+# Points closer than this to the center line belong to neither arm.
+CENTER_BAND_MM = 10.0
+# How far the tool may lean in its plane: the touch test's freedom. The
+# right wrist bends only 0.40 rad outward, too little to fold the right
+# arm onto its own lane with the tool straight.
+DEFAULT_LEAN_DEG = 30.0
 
 
 @dataclass(frozen=True)
@@ -238,16 +249,23 @@ def er2_point_to_pixel(point_yx: tuple[float, float] | list[float],
 
 def assign_lane(y_mm: float,
                 dims: dict[str, float] | None = None,
-                max_lateral_error_mm: float = DEFAULT_MAX_LATERAL_ERROR_MM
+                max_lateral_error_mm: float | None = DEFAULT_MAX_LATERAL_ERROR_MM
                 ) -> tuple[str, float]:
-    """Assign a deck y_mm coordinate to 'left' or 'right' lane, or refuse.
+    """Assign a deck y_mm coordinate to the arm on that side, or refuse.
 
     Returns (side, lateral_offset_mm) where lateral_offset_mm = y_mm - lane_y_mm.
+    Refuses points inside the center band and, when max_lateral_error_mm is
+    given, points farther than that from the lane.
     """
     if not math.isfinite(y_mm):
         raise ValueError(f'y_mm must be finite: {y_mm}')
-    if max_lateral_error_mm <= 0 or not math.isfinite(max_lateral_error_mm):
+    if max_lateral_error_mm is not None and (
+            max_lateral_error_mm <= 0 or not math.isfinite(max_lateral_error_mm)):
         raise ValueError('max_lateral_error_mm must be > 0')
+    if abs(y_mm) < CENTER_BAND_MM:
+        raise ValueError(
+            f'point y={y_mm:.1f} mm is within {CENTER_BAND_MM:g} mm of the center line: '
+            'either arm could go, choose one explicitly')
     if dims is None:
         dims = load_dimensions()
     best_side = None
@@ -259,7 +277,7 @@ def assign_lane(y_mm: float,
             best_side = side
             best_offset = offset
     assert best_side is not None and best_offset is not None
-    if abs(best_offset) > max_lateral_error_mm:
+    if max_lateral_error_mm is not None and abs(best_offset) > max_lateral_error_mm:
         raise ValueError(
             f'point y={y_mm:.1f} mm is {abs(best_offset):.1f} mm from nearest lane '
             f'({best_side} at {lane_y(best_side, dims) * 1000.0:+.1f} mm), '
@@ -272,10 +290,11 @@ def point_to_pose(cal: HomographyCalibration,
                   dims: dict[str, float] | None = None,
                   grasp_z_mm: float | None = None,
                   phi_tool: float = 0.0,
-                  max_lateral_error_mm: float = DEFAULT_MAX_LATERAL_ERROR_MM,
+                  max_lateral_error_mm: float | None = DEFAULT_MAX_LATERAL_ERROR_MM,
                   min_z_m: float = MIN_CLEARANCE_Z_M,
-                  max_torque_kgcm: float = MAX_BASE_TORQUE_KGCM,
-                  min_elbow_rad: float = ELBOW_CURL_FLOOR_RAD
+                  max_torque_kgcm: float = MAX_JOINT_TORQUE_KGCM,
+                  min_elbow_rad: float = ELBOW_CURL_FLOOR_RAD,
+                  lean_deg: float = DEFAULT_LEAN_DEG
                   ) -> tuple[str, dict[str, float]]:
     """Map an image pixel (u, v) to (side, 6-joint target dict) or raise/None."""
     if dims is None:
@@ -284,17 +303,19 @@ def point_to_pose(cal: HomographyCalibration,
     side, _ = assign_lane(y_mm, dims=dims, max_lateral_error_mm=max_lateral_error_mm)
     z_mm = cal.deck_z_mm if grasp_z_mm is None else grasp_z_mm
     pose = solve_pose(
-        (x_mm / 1000.0, z_mm / 1000.0),
+        (x_mm / 1000.0, y_mm / 1000.0, z_mm / 1000.0),
         side,
         dims=dims,
         phi_tool=phi_tool,
         min_z_m=min_z_m,
         max_torque_kgcm=max_torque_kgcm,
         min_elbow_rad=min_elbow_rad,
+        tool_scan_deg=lean_deg,
     )
     if pose is None:
         raise ValueError(
-            f'target ({x_mm:.1f}, {z_mm:.1f}) mm on {side} lane is unreachable or unsafe')
+            f'target ({x_mm:.1f}, {y_mm:.1f}, {z_mm:.1f}) mm for the {side} arm '
+            'is unreachable or unsafe')
     return side, pose
 
 
@@ -303,7 +324,7 @@ def er2_point_to_pose(cal: HomographyCalibration,
                       dims: dict[str, float] | None = None,
                       grasp_z_mm: float | None = None,
                       phi_tool: float = 0.0,
-                      max_lateral_error_mm: float = DEFAULT_MAX_LATERAL_ERROR_MM
+                      max_lateral_error_mm: float | None = DEFAULT_MAX_LATERAL_ERROR_MM
                       ) -> tuple[str, dict[str, float]]:
     """Map a Gemini ER 2 normalized [y, x] point directly to a safe arm pose."""
     u, v = er2_point_to_pixel(point_yx, *cal.image_size)

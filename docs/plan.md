@@ -55,6 +55,15 @@ never in the safety path**, and no remote response can arm the driver.
 
 ## 2. The cell: what these arms can physically do
 
+> **Corrected 2026-12-10.** The column camera measured the axes
+> (`docs/log.md`): J1 is perpendicular to the shoulder, elbow and wrist
+> pitch, so each arm is NOT planar. It reaches an area of the deck around
+> its lane, up to the center line, and the left arm cannot reach behind
+> x 43 mm (its yaw stop). The lane consequences and the reach tables
+> below are the 2026-10-03 reading of the planar model, kept as history;
+> the current numbers come from `scripts/workspace_map.py`, and the deck
+> drawing must be redrawn from them before any cut.
+
 Both arms hang from the central box with their four big joints (yaw,
 shoulder, elbow, wrist pitch) on parallel horizontal axes. Each arm is a
 planar 4R chain in its own vertical plane, 81 mm outboard of the bench

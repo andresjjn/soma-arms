@@ -93,7 +93,7 @@ require_z() {
 echo '--- initial pose (both arms hanging at zero) ---'
 Z0=$(read_z)
 require_z "$Z0"
-echo "  tool0 z initial = ${Z0} (expected ~0.038: the measured 38 mm, 2026-10-27)"
+echo "  tool0 z initial = ${Z0} (expected ~0.041: the measured 40 mm, 2026-12-09)"
 
 echo '--- command: left elbow to -2.5 rad, clamped to its -1.8850 soft limit ---'
 # Three samples, not --once: --once exits 0.1 s after its only sample, and
@@ -106,7 +106,7 @@ sleep 5
 
 Z1=$(read_z)
 require_z "$Z1"
-echo "  tool0 z final = ${Z1} (expected ~0.300)"
+echo "  tool0 z final = ${Z1} (expected ~0.334)"
 
 kill $RSP $DRV 2>/dev/null || true
 
@@ -117,12 +117,13 @@ z0, z1 = float(sys.argv[1]), float(sys.argv[2])
 # 0.0663 + gripper to tool0 0.0828 = L = 0.2251 m. The -2.5 rad command overshoots and must
 # clamp at the measured limit (-1.8850 rad: the calibration of 2026-10-01
 # in real radians, scale 0.96 from the joint probe of 2026-10-26), so the
-# tool rises L * (1 - cos 1.8850) = 0.295 m: the lift proves both
-# the kinematic chain and the soft-limit clamp.
+# tool rises L * (1 - cos 1.8850) in the chain's plane, which hangs
+# chain_pitch (0.105 rad, the camera of 2026-12-10) back of vertical:
+# 0.293 m. The lift proves both the kinematic chain and the soft-limit clamp.
 import math
-lift = 0.2251 * (1 - math.cos(1.8850))
-assert abs(z0 - 0.0377) < 0.005, f'initial z {z0} != 0.0377'
-assert abs(z1 - (0.0377 + lift)) < 0.005, f'final z {z1} != {0.0377 + lift:.4f}'
+lift = 0.2251 * (1 - math.cos(1.8850)) * math.cos(0.105)
+assert abs(z0 - 0.0409) < 0.005, f'initial z {z0} != 0.0409'
+assert abs(z1 - (0.0409 + lift)) < 0.005, f'final z {z1} != {0.0409 + lift:.4f}'
 assert abs((z1 - z0) - lift) < 0.005, f'elbow bend did not lift the tool {1000*lift:.0f} mm'
 print(f'\nSMOKE TEST OK: the left elbow lifted tool0 {1000*(z1-z0):.1f} mm, confirmed by TF')
 EOF

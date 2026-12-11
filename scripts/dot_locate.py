@@ -119,6 +119,8 @@ def main(argv=None) -> int:
     ap.add_argument('--surface', type=float, default=None, help='paper height over the plate, mm (from --box)')
     ap.add_argument('--targets', type=float, nargs='+', default=[65.0, 75.0, 85.0])
     ap.add_argument('--arm', choices=('left', 'right'), default='left')
+    ap.add_argument('--y', type=float, default=None,
+                    help='y the dots were asked at, mm (the touch test --y; default the arm lane)')
     ap.add_argument('--radius', type=float, default=25.0, help='how far from a target a dot may be, mm')
     ap.add_argument('--calibration', default=None)
     args = ap.parse_args(argv)
@@ -163,7 +165,7 @@ def main(argv=None) -> int:
     before = cv2.imread(BEFORE) if os.path.exists(BEFORE) else None
     if before is None:
         print('no frame from before the dabs (--before): anything dark near a target will count')
-    lane = lane_y_mm(args.arm)
+    lane = lane_y_mm(args.arm) if args.y is None else args.y
     dots = []
     for u, v, area in find_ink(frame, before):
         (xn, yn), = normalized_upright([(u, v)], lens)
@@ -171,7 +173,7 @@ def main(argv=None) -> int:
         if any(math.hypot(x - tx, y - lane) <= args.radius for tx in args.targets):
             dots.append((x, y, u, v, area))
     matched = match_dots([(d[0], d[1]) for d in dots], args.targets, lane, args.radius)
-    print(f'{args.arm} lane, paper at {args.surface:.1f} mm over the plate, model lane y {lane:+.0f} mm')
+    print(f'{args.arm} arm, paper at {args.surface:.1f} mm over the plate, dots asked at y {lane:+.0f} mm')
     print(' target x |  dot x    dot y |   dx     dy')
     errs = []
     for tx, m in zip(args.targets, matched):

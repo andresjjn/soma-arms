@@ -431,3 +431,9 @@ taught us.
 - Still pending: arm weight (arms never left the bench), joint axis SIGNS
   versus the hug convention (needs the first powered RViz-vs-reality
   comparison, v0.2), and the left yaw re-spline.
+- Superseded on 2026-12-10: the four big axes are NOT parallel. The
+  column camera fitted every axis (`scripts/axis_fit.py`, `docs/log.md`):
+  J1 is lateral and swings the arm forward; shoulder, elbow and wrist
+  pitch are parallel to each other, perpendicular to J1, and swing the
+  arm sideways. The "planar 4R" reading above held for each joint alone,
+  which is all the sign check and the joint probe ever moved.

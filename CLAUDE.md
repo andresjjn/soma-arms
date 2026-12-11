@@ -119,8 +119,8 @@ soma_driver/          PCA9685 driver
   soma_driver/sign_check_cli.py    ros2 run soma_driver soma_sign_check [--arm right|left|both]
   soma_driver/joint_probe.py       the joint probe, pure: real angle per radian with a phone level
   soma_driver/joint_probe_cli.py   ros2 run soma_driver soma_joint_probe --arm A --joint J
-  soma_driver/kinematics.py        planar 4R FK/IK, pose and 50 Hz trajectory safety checks, pure
-  soma_driver/homography.py        pixel-to-deck homography (normalized DLT) and lane-to-IK bridge, pure
+  soma_driver/kinematics.py        3D FK/IK (J1 tilts a planar 3R chain), pose and 50 Hz trajectory safety checks, pure
+  soma_driver/homography.py        pixel-to-deck homography (normalized DLT) and deck-to-IK bridge, pure
   soma_driver/touch_test.py        the v0.3 lane touch test, pure: safety-checked plan and CSV log
   soma_driver/touch_test_cli.py    ros2 run soma_driver soma_touch_test --arm A [--points x,z ... | --dab x ...]
   soma_driver/limp.py              which arm may hang with its signal cut (limp_arm), pure
@@ -173,7 +173,7 @@ them in. Full context in `docs/hardware.md`.
 
 | Fact | Value |
 |---|---|
-| Bench configuration | both arms HANG from a central box on a monitor-stand column (measured 2026-08-05). First joint axis horizontal, outboard; J1 to J4 axes PARALLEL per arm (planar 4R chain plus wrist roll). The L16 torso is NOT on this bench |
+| Bench configuration | both arms HANG from a central box on a monitor-stand column (measured 2026-08-05). J1 axis horizontal, lateral (swings the arm forward); shoulder, elbow and wrist pitch PARALLEL to each other and PERPENDICULAR to J1 (swing it sideways), their plane pitched 6 deg back: an articulated arm on its side, plus wrist roll (column camera, 2026-12-10; the planar 4R model of 2026-08-05 was wrong). The L16 torso is NOT on this bench |
 | Channel map | gripper first, descending: right arm 15 to 10 on board `0x40`, left arm 9 to 4 on board `0x43` (proven with a spare servo 2026-10-01), L16 on 3 (`0x40`), channel 0 empty. The boards have NO channel silkscreen: prove numbers by moving a servo, never by counting pins |
 | Channel 0 | out of service, suspected during a fault and never cleared |
 | L16 convention | **INVERTED**: 2000 us retracted, 1000 us extended. `min_us > max_us` is correct |
@@ -191,7 +191,7 @@ you if you forgot.
 ## The tests are the specification
 
 24 tests came over from the bench driver, and the suite has grown since
-(868 passing plus 12 skipped as of 2026-12-10 on a machine without ROS
+(876 passing plus 12 skipped as of 2026-12-10 on a machine without ROS
 or the mujoco wheel; the skipped ones need `rclpy`, which the ROS
 job of CI has, or xacro or mujoco, which the unit job installs). They encode every hardware contract. If a
 change breaks one, the change is wrong until proven otherwise. Never edit a
@@ -217,7 +217,7 @@ bash scripts/smoke_test.sh
 
 Build, unit tests, all three xacro models through `check_urdf`, and an end to
 end run where the mock driver bends the left elbow and TF confirms the
-fingertip rising 295 mm.
+fingertip rising 293 mm.
 
 When adding a safety behaviour, add the test with it. A rule with no test is a
 rule that will be refactored away by someone in a hurry.

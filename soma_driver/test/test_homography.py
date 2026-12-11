@@ -130,40 +130,46 @@ def test_horizon_singularity_and_er2_bounds_are_refused():
         er2_point_to_pixel([500.0, 1001.0], 640, 360)
 
 
-def test_assign_lane_refuses_dead_zone_and_outboard_clicks(dims):
+def test_assign_lane_picks_the_arm_by_side_and_refuses_the_center(dims):
+    # Changed 2026-12-10: the camera measured the arms reaching across their
+    # lanes, so a point off a lane is no longer refused by default; the lane
+    # limit is an option, and the center band stays refused.
     side_l, off_l = assign_lane(85.0, dims=dims)
     assert side_l == 'left' and off_l == pytest.approx(4.0)
 
     side_r, off_r = assign_lane(-78.0, dims=dims)
     assert side_r == 'right' and off_r == pytest.approx(3.0)
 
-    # Centerline (y=0) is 81 mm from both planar lanes -> physically unreachable.
-    with pytest.raises(ValueError, match='lateral limit'):
-        assign_lane(0.0, dims=dims)
+    assert assign_lane(120.0, dims=dims) == ('left', pytest.approx(39.0))
+    assert assign_lane(-30.0, dims=dims) == ('right', pytest.approx(51.0))
 
-    # Past the 5 mm acceptance: a planar arm would miss by the offset.
+    # Either arm could go to the center line: refused, not defaulted.
+    with pytest.raises(ValueError, match='center line'):
+        assign_lane(0.0, dims=dims)
+    with pytest.raises(ValueError, match='center line'):
+        assign_lane(-9.0, dims=dims)
+
+    # The v0.3 pockets' 5 mm acceptance, when asked for.
     with pytest.raises(ValueError, match='lateral limit'):
-        assign_lane(88.0, dims=dims)
-    # Far outboard is refused too.
-    with pytest.raises(ValueError, match='lateral limit'):
-        assign_lane(120.0, dims=dims)
+        assign_lane(88.0, dims=dims, max_lateral_error_mm=5.0)
+    with pytest.raises(ValueError, match='must be > 0'):
+        assign_lane(88.0, dims=dims, max_lateral_error_mm=0.0)
 
 
 def test_pixel_and_er2_point_to_pose_round_trip_with_fk(dims):
     deck_pts = [(-70.0, 81.0), (70.0, 81.0), (70.0, -81.0), (-70.0, -81.0)]
     img_pts = _synthetic_camera_project(deck_pts)
-    # 50 mm: since the clavicle sign fix of 2026-12-09 nothing below about
-    # 30 mm is reachable.
-    cal = fit_homography(img_pts, deck_pts, image_size=(640, 360), deck_z_mm=50.0)
+    # 60 mm: the hanging tip, 40 mm up, is the lowest the arms get.
+    cal = fit_homography(img_pts, deck_pts, image_size=(640, 360), deck_z_mm=60.0)
 
-    target_deck = (-30.0, 81.0)
+    # Off the lane on purpose: since 2026-12-10 the arm reaches across it.
+    target_deck = (80.0, 100.0)
     u, v = _synthetic_camera_project([target_deck])[0]
     side, pose = point_to_pose(cal, u, v, dims=dims)
     assert side == 'left'
     q = tuple(pose[f'left_arm_{j}_joint'] for j in JOINTS)
-    pts, _ = fk(q, dims)
-    assert pts[-1][0] == pytest.approx(-0.030, abs=1e-5)
-    assert pts[-1][1] == pytest.approx(0.050, abs=1e-5)
+    pts, _ = fk(q, 'left', dims)
+    assert pts[-1] == pytest.approx((0.080, 0.100, 0.060), abs=1e-5)
 
     # ER 2 normalized [y, x] in 0..1000 maps through the same pipeline.
     er2_yx = [v / 360.0 * 1000.0, u / 640.0 * 1000.0]
@@ -171,9 +177,9 @@ def test_pixel_and_er2_point_to_pose_round_trip_with_fk(dims):
     assert side2 == 'left'
     assert pose2 == pose
 
-    # Clicking in the dead zone between lanes is refused before any IK/motion.
+    # Clicking on the center line is refused before any IK/motion.
     u_dead, v_dead = _synthetic_camera_project([(0.0, 0.0)])[0]
-    with pytest.raises(ValueError, match='lateral limit'):
+    with pytest.raises(ValueError, match='center line'):
         point_to_pose(cal, u_dead, v_dead, dims=dims)
 
     # Clicking far outside arm reach on a valid lane is refused.

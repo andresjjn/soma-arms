@@ -1,4 +1,5 @@
 """The dab mode of the touch test: the raised box, the route, the press (pure)."""
+import math
 import sys
 from pathlib import Path
 
@@ -51,9 +52,19 @@ def _walk(plans):
 def test_the_nominal_bench_plans(plans, dims):
     assert [t.x_mm for t in plans] == [65.0, 75.0, 85.0]
     for t in plans:
-        (x, z), _ = pen_tip_mm(_q4('left', t.touch), dims, 0.0)
+        assert t.y_mm == pytest.approx(81.0)         # on the arm's lane by default
+        (x, y, z), _ = pen_tip_mm(_q4('left', t.touch), 'left', dims, 0.0)
         assert x == pytest.approx(t.x_mm, abs=0.5)
+        assert y == pytest.approx(t.y_mm, abs=0.5)
         assert z == pytest.approx(55.0 - DAB_PRESS_MM, abs=0.5)
+
+
+def test_dots_off_the_lane_and_a_pen_land_where_asked(dims):
+    # Since 2026-12-10 the arm reaches across its lane, and a pen runs
+    # along the tool, whose direction the solution decides.
+    plans = plan_dabs(dims=dims, **{**NOMINAL, 'xs_mm': [70.0], 'pen_mm': 10.0}, y_mm=90.0)
+    (x, y, z), _ = pen_tip_mm(_q4('left', plans[0].touch), 'left', dims, 10.0)
+    assert (x, y, z) == pytest.approx((70.0, 90.0, 55.0 - DAB_PRESS_MM), abs=0.1)
 
 
 def test_no_step_hops_between_ik_branches(plans):
@@ -65,21 +76,22 @@ def test_no_step_hops_between_ik_branches(plans):
 def test_every_tick_clears_the_box_except_straight_over_a_target(plans, dims):
     near = NOMINAL['box_near_x_mm'] - DAB_BOX_MARGIN_X_MM
     walk = _walk(plans)
-    targets = [t.x_mm for t in plans]
+    targets = [(t.x_mm, t.y_mm) for t in plans]
     for a, b in zip(walk, walk[1:]):
         for q0, q1 in ((a, b), (b, a)):
             for q in _ticks(q0, q1, 'left'):
-                (x, z), _ = pen_tip_mm(q, dims, 0.0)
+                (x, y, z), _ = pen_tip_mm(q, 'left', dims, 0.0)
                 if x >= near and z < 55.0 + DAB_BOX_CLEAR_MM:
                     # only on the way down to a dot, right over it
-                    assert min(abs(x - t) for t in targets) <= 5.0
+                    assert min(math.hypot(x - tx, y - ty) for tx, ty in targets) <= 5.0
                     assert z >= 55.0 - DAB_PRESS_MM - 0.5
 
 
 def test_a_tip_in_the_box_zone_is_a_fault_while_travelling(plans, dims):
     touch = _q4('left', plans[0].touch)
-    assert dab_pose_fault(touch, dims, 0.0, 55.0, 55.0, target_x_mm=65.0) is None
-    assert 'box zone' in dab_pose_fault(touch, dims, 0.0, 55.0, 55.0, target_x_mm=None)
+    assert dab_pose_fault(touch, 'left', dims, 0.0, 55.0, 55.0, target_mm=(65.0, 81.0)) is None
+    assert 'box zone' in dab_pose_fault(touch, 'left', dims, 0.0, 55.0, 55.0, target_mm=None)
+    assert 'strays' in dab_pose_fault(touch, 'left', dims, 0.0, 55.0, 55.0, target_mm=(65.0, 90.0))
 
 
 def test_a_dot_off_the_box_or_a_long_pen_is_refused(dims):

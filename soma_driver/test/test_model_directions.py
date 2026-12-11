@@ -6,8 +6,17 @@ convention holds on both arms). The model side of the same question
 kinematics of the URDF. This file runs that FK on the real bench model
 and pins what was seen at the bench:
 
-- yaw, shoulder, elbow and wrist pitch: a negative command swings the
-  tool FORWARD, away from the column (both arms);
+- yaw: a negative command swings the tool FORWARD, away from the column
+  (both arms);
+- shoulder, elbow and wrist pitch: a negative command swings the tool
+  INWARD, toward the center line, and not forward (both arms). Until
+  2026-12-10 this file pinned them forward too: the model held all four
+  axes parallel, and the sign check could not tell, because "inward" is
+  what Andres saw and what the hug convention names. The column camera
+  measured the axes that day (axis_fit.py): the three chain joints run
+  front to back, perpendicular to J1;
+- the URDF and kinematics.py put the fingertip in the same place for any
+  pose: the two models of the same metal cannot drift apart;
 - wrist roll: a negative command turns the gripper INWARD, which seen from
   above is counterclockwise on the right arm and clockwise on the left
   (Andres, 2026-10-12, looking down at the metal);
@@ -19,6 +28,8 @@ file named by SOMA_URDF, e.g. one produced by the Jetson's container.
 """
 import math
 import os
+import random
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -27,6 +38,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 ARMS = ('right', 'left')
 PLANAR = ('yaw', 'shoulder', 'elbow', 'wrist_pitch')
+CHAIN = ('shoulder', 'elbow', 'wrist_pitch')
 STEP = 0.25
 
 
@@ -104,11 +116,38 @@ def point(root, link, local, q):
 # ---- the bench facts ----
 
 @pytest.mark.parametrize('arm', ARMS)
-@pytest.mark.parametrize('joint', PLANAR)
-def test_a_negative_planar_command_swings_the_tool_forward(urdf, arm, joint):
+def test_a_negative_yaw_swings_the_tool_forward(urdf, arm):
+    home = point(urdf, f'{arm}_arm_tool0', [0, 0, 0], {})
+    moved = point(urdf, f'{arm}_arm_tool0', [0, 0, 0], {f'{arm}_arm_yaw_joint': -STEP})
+    assert moved[0] > home[0] + 0.01, f'{arm} yaw: x {home[0]:.3f} -> {moved[0]:.3f}'
+    assert abs(moved[1] - home[1]) < 1e-6
+
+
+@pytest.mark.parametrize('arm', ARMS)
+@pytest.mark.parametrize('joint', CHAIN)
+def test_a_negative_chain_command_swings_the_tool_inward(urdf, arm, joint):
     home = point(urdf, f'{arm}_arm_tool0', [0, 0, 0], {})
     moved = point(urdf, f'{arm}_arm_tool0', [0, 0, 0], {f'{arm}_arm_{joint}_joint': -STEP})
-    assert moved[0] > home[0] + 0.01, f'{arm} {joint}: x {home[0]:.3f} -> {moved[0]:.3f}'
+    dx, dy = moved[0] - home[0], moved[1] - home[1]
+    assert abs(moved[1]) < abs(home[1]) - 0.005, f'{arm} {joint}: y {home[1]:.3f} -> {moved[1]:.3f}'
+    assert abs(dx) < 0.1 * abs(dy), f'{arm} {joint}: it swings forward too ({dx:.3f} m)'
+
+
+@pytest.mark.parametrize('arm', ARMS)
+def test_the_urdf_and_kinematics_put_the_fingertip_in_the_same_place(urdf, arm):
+    sys.path.insert(0, str(REPO / 'soma_driver'))
+    from soma_driver.kinematics import fk, limits, load_dimensions
+    dims = load_dimensions()
+    lim = limits(arm, margin=0.0)
+    rng = random.Random(7)
+    for _ in range(25):
+        q = tuple(rng.uniform(*lim[j]) for j in PLANAR)
+        tip = point(urdf, f'{arm}_arm_tool0', [0, 0, 0],
+                    {f'{arm}_arm_{j}_joint': v for j, v in zip(PLANAR, q)})
+        pts, _ = fk(q, arm, dims)
+        # The URDF builds the tool from its parts (149.1 mm), kinematics
+        # from the one caliper reading across it (150.0): 0.9 mm along it.
+        assert math.dist(tip, pts[-1]) < 0.0015, (q, tip, pts[-1])
 
 
 @pytest.mark.parametrize('arm, sense', [('right', 'CCW'), ('left', 'CW')])

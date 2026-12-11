@@ -14,12 +14,18 @@
     - The arm HANGS from its slew disc. The disc axis (J1) is HORIZONTAL,
       pointing outboard. J1 swings the whole arm forward/backward like a
       pendulum.
-    - J1, J2 (shoulder), J3 (elbow) and J4 (wrist pitch) axes are ALL
-      PARALLEL: the arm is a planar 4R chain in its own vertical plane,
-      redundant like a finger. J5 (wrist roll) spins the gripper about
-      the forearm axis and is what moves the fingertips out of plane.
-    - A 32.7 mm link Andres named "the clavicle" joins the disc center to
-      the shoulder axis, which sits above the disc (clavicle_angle).
+    - J2 (shoulder), J3 (elbow) and J4 (wrist pitch) are parallel to each
+      other and PERPENDICULAR to J1: at a zero J1 they point forward, so
+      they swing the arm SIDEWAYS (negative inward). Measured by the
+      column camera on 2026-12-10 (axis_fit.py, docs/log.md): 87.4 and
+      87.6 deg between J1 and the shoulder, 0.3 to 0.8 deg between the
+      three. Until then this file drew all four parallel, a planar 4R
+      chain, and every joint but J1 swung the wrong way in RViz.
+    - So the arm is the classic articulated arm on its side: J1 tilts the
+      plane of a planar 3R chain. That plane hangs chain_pitch back of
+      J1's frame, and the chain hangs from a root chain_fwd forward of and
+      chain_up over the disc axis (the bracket Andres named "the
+      clavicle"). J5 (wrist roll) spins the gripper about the tool axis.
 
   Local frame of the macro root (${prefix}mount_link), chosen so one rpy
   at the mount does all the work:
@@ -35,7 +41,11 @@
   AXIS SIGNS, VERIFIED 2026-10-12: the sign check passed 12 of 12 on the
   metal, and soma_driver/test/test_model_directions.py runs the FK of
   this model to pin that it draws every joint the way the metal moves
-  (the wrist roll and the fingers were drawn backwards until that day).
+  (the wrist roll and the fingers were drawn backwards until that day;
+  the shoulder, elbow and wrist pitch were drawn swinging forward, not
+  inward, until 2026-12-10). The chain joints use 0 -1 0 on both arms:
+  the two mount frames are each other turned half a turn about the
+  vertical, which already mirrors them.
   For any future joint or servo, two findings, two different fixes. METAL moving opposite to the hug convention is a
   driver fix: mirror the joint's SERVO_MAP row and sync its limits here
   (macro defaults for the right arm, the bench call for the left). It is
@@ -62,10 +72,12 @@
   <xacro:property name="wrist_len"      value="0.0663"/>  <!-- wrist pitch to gripper mount face -->
   <xacro:property name="gripper_base_h" value="0.0178"/>  <!-- mount face to finger gear axes -->
   <xacro:property name="finger_len"     value="0.0650"/>  <!-- gear axis to fingertip -->
-  <xacro:property name="clavicle_angle" value="-2.068"/>   <!-- rad: clavicle direction at the hanging zero, from down, positive backward: it points FORWARD (sign fixed 2026-12-03) -->
+  <xacro:property name="chain_pitch"    value="0.105"/>   <!-- rad: the chain's plane hangs this far BACK of J1's frame at zero (camera, 2026-12-10) -->
+  <xacro:property name="chain_fwd"      value="0.0530"/>  <!-- chain root forward of the disc axis, in J1's frame -->
+  <xacro:property name="chain_up"       value="0.0228"/>  <!-- chain root over the disc axis, in J1's frame -->
   <xacro:property name="tool_closed_len" value="0.150"/>  <!-- wrist pitch axis to fingertip, closed, one reading (the IK tool) -->
   <xacro:property name="tool_open_len"  value="0.100"/>   <!-- wrist pitch axis to the farthest point, fully open -->
-  <xacro:property name="plane_offset"   value="0.02725"/> <!-- working plane outboard of the disc face: a DH d -->
+  <xacro:property name="plane_offset"   value="0.02725"/> <!-- the hanging chain, outboard of the disc face: the lane -->
   <xacro:property name="finger_sep"     value="0.0257"/>  <!-- between the two gear axes -->
   <xacro:property name="plate_w"        value="0.0319"/>  <!-- link plate width -->
   <xacro:property name="plate_t"        value="0.0528"/>  <!-- arm sandwich outer width -->
@@ -147,64 +159,62 @@
       <xacro:box_inertia m="0.10" x="${clavicle_len + 2*disc_r}" y="0.05" z="${disc_h + 0.006}"/>
     </link>
 
-    <!-- B: shoulder. PARALLEL to J1, one clavicle away. -->
+    <!-- B: shoulder. PERPENDICULAR to J1: it swings the arm sideways. -->
     <joint name="${prefix}shoulder_joint" type="revolute">
       <parent link="${prefix}turntable_link"/>
       <child link="${prefix}upper_arm_link"/>
-      <!-- z: the disc face plus the plane offset, so the planar chain and
-           the fingertip work in the measured lane (2026-10-27). -->
-      <!-- The clavicle leaves the disc at clavicle_angle (measured 2026-10-27:
-           the shoulder axis sits 15.6 mm above the disc axis, in front of it;
-           the sign was fixed at the bench on 2026-12-03).
-           Only the origin moves: the frame keeps the turntable's
-           orientation, so the upper arm still hangs straight down at a
-           zero shoulder. -->
-      <origin xyz="${clavicle_len*cos(clavicle_angle)} ${side*clavicle_len*sin(clavicle_angle)} ${disc_h + plane_offset}"/>
-      <axis xyz="0 0 ${side}"/>
+      <!-- Local frame: x down the hanging arm, z outboard along the disc
+           axis, y = z cross x (backward on the left arm, forward on the
+           right). The root sits chain_up over and chain_fwd forward of the
+           disc axis, both turned chain_pitch back about it with the frame
+           itself; z is the disc face plus the plane offset, the lane. -->
+      <origin xyz="${chain_fwd*sin(chain_pitch) - chain_up*cos(chain_pitch)} ${-side*(chain_up*sin(chain_pitch) + chain_fwd*cos(chain_pitch))} ${disc_h + plane_offset}"
+              rpy="0 0 ${side*chain_pitch}"/>
+      <axis xyz="0 -1 0"/>
       <limit lower="${shoulder_lower}" upper="${shoulder_upper}" effort="${effort_nm}" velocity="${vel_rads}"/>
     </joint>
 
     <link name="${prefix}upper_arm_link">
       <visual>
         <origin xyz="${upper_len/2} 0 0"/>
-        <geometry><box size="${upper_len} ${plate_w} ${plate_t}"/></geometry>
+        <geometry><box size="${upper_len} ${plate_t} ${plate_w}"/></geometry>
         <material name="aluminum"/>
       </visual>
       <collision>
         <origin xyz="${upper_len/2} 0 0"/>
-        <geometry><box size="${upper_len + 0.02} ${plate_w + 0.01} ${plate_t + 0.01}"/></geometry>
+        <geometry><box size="${upper_len + 0.02} ${plate_t + 0.01} ${plate_w + 0.01}"/></geometry>
       </collision>
-      <xacro:box_inertia m="0.18" x="${upper_len}" y="${plate_w}" z="${plate_t}"/>
+      <xacro:box_inertia m="0.18" x="${upper_len}" y="${plate_t}" z="${plate_w}"/>
     </link>
 
-    <!-- C: elbow (twin servo block). Parallel again. -->
+    <!-- C: elbow (twin servo block). Parallel to the shoulder. -->
     <joint name="${prefix}elbow_joint" type="revolute">
       <parent link="${prefix}upper_arm_link"/>
       <child link="${prefix}forearm_link"/>
       <origin xyz="${upper_len} 0 0"/>
-      <axis xyz="0 0 ${side}"/>
+      <axis xyz="0 -1 0"/>
       <limit lower="${elbow_lower}" upper="${elbow_upper}" effort="${effort_nm}" velocity="${vel_rads}"/>
     </joint>
 
     <link name="${prefix}forearm_link">
       <visual>
         <origin xyz="${fore_len/2} 0 0"/>
-        <geometry><box size="${fore_len} ${plate_w} ${plate_t}"/></geometry>
+        <geometry><box size="${fore_len} ${plate_t} ${plate_w}"/></geometry>
         <material name="aluminum"/>
       </visual>
       <collision>
         <origin xyz="${fore_len/2} 0 0"/>
-        <geometry><box size="${fore_len + 0.02} ${plate_w + 0.01} ${plate_t + 0.01}"/></geometry>
+        <geometry><box size="${fore_len + 0.02} ${plate_t + 0.01} ${plate_w + 0.01}"/></geometry>
       </collision>
-      <xacro:box_inertia m="0.16" x="${fore_len}" y="${plate_w}" z="${plate_t}"/>
+      <xacro:box_inertia m="0.16" x="${fore_len}" y="${plate_t}" z="${plate_w}"/>
     </link>
 
-    <!-- D: wrist pitch. Last of the parallel four. -->
+    <!-- D: wrist pitch. Last of the parallel three. -->
     <joint name="${prefix}wrist_pitch_joint" type="revolute">
       <parent link="${prefix}forearm_link"/>
       <child link="${prefix}wrist_link"/>
       <origin xyz="${fore_len} 0 0"/>
-      <axis xyz="0 0 ${side}"/>
+      <axis xyz="0 -1 0"/>
       <limit lower="${wrist_pitch_lower}" upper="${wrist_pitch_upper}" effort="${effort_nm}" velocity="${vel_rads}"/>
     </joint>
 

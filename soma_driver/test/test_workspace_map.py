@@ -1,11 +1,13 @@
 """The reach map must agree with the model the rest of the repo trusts.
 
-Pure tests, no ROS. Coarse grids (5 mm, 2 deg) keep them fast; the
-numbers pinned here were produced by the script itself at full
-resolution on 2026-10-03 and rounded to the coarse grid.
+Pure tests, no ROS. Coarse grids (5 mm, 5 deg of lean) keep them fast.
+Rewritten 2026-12-10 with kinematics.py: the column camera found that the
+shoulder, elbow and wrist pitch swing the arm sideways, so the map is now
+an area of the deck per arm, not one lane each, and every number the old
+file pinned (the yaw scan, the clavicle angle, the planar lane runs)
+belonged to a geometry the metal does not have.
 """
 import math
-import random
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -17,9 +19,9 @@ sys.path.insert(0, str(REPO / 'scripts'))
 sys.path.insert(0, str(REPO / 'soma_driver'))
 
 import workspace_map as wm  # noqa: E402
-from soma_driver.servo_map import SERVO_MAP  # noqa: E402
+from soma_driver.kinematics import fk  # noqa: E402
 
-COARSE = dict(x_step_mm=5, yaw_step_deg=2.0)
+COARSE = dict(x_step_mm=5, lean_step_deg=5.0)
 
 
 @pytest.fixture(scope='module')
@@ -28,45 +30,28 @@ def dims():
 
 
 def runs(z_mm, side, dims, **kw):
-    return wm.reach_runs(z_mm / 1000.0, side, dims, **COARSE, **kw)
+    return wm.reach_runs(z_mm, side, dims, **{**COARSE, **kw})
 
 
 def test_home_fingertip_height_is_predicted_within_3_mm_of_the_bench(dims):
-    # 2026-10-27, measured with the arm hanging: the closed tip 38 mm over
-    # the plate. The FK has the clavicle rising 15.6 mm to the shoulder
-    # (clavicle_angle) and the rest hanging straight: 327.2 + 15.6 - 306.
-    pts, phi = wm.fk((0.0, 0.0, 0.0, 0.0), dims)
-    assert pts[1][1] - dims['mount_h'] == pytest.approx(0.0156, abs=5e-4)   # shoulder above the disc
-    assert pts[-1][1] == pytest.approx(0.038, abs=0.003)
-    assert pts[-1][0] == pytest.approx(pts[1][0], abs=1e-9)                # hangs below the shoulder
-    assert phi == 0.0
+    # 2026-10-27 the tape read the hanging tip 38 mm over the plate; the
+    # plumb and ruler of 2026-12-09 read 40 at 23 forward of the disc axis.
+    for side in ('left', 'right'):
+        tip = fk((0.0, 0.0, 0.0, 0.0), side, dims)[0][-1]
+        assert tip[2] == pytest.approx(0.039, abs=0.003)
+        assert tip[1] == pytest.approx(wm.lane_y(side, dims), abs=1e-9)
 
 
-def test_the_left_elbow_bend_of_the_smoke_test_lifts_the_tool_296_mm(dims):
-    # The smoke test clamps the left elbow at its real limit, -1.8850 rad;
-    # forearm 76 + direct tool 150 = 226 mm swing up by 1 - cos. (The URDF
+def test_the_left_elbow_bend_of_the_smoke_test_lifts_the_tool_294_mm(dims):
+    # The smoke test clamps the left elbow at its real limit, -1.8850 rad:
+    # forearm 76 + direct tool 150 = 226 mm swing up by 1 - cos, in a plane
+    # that hangs chain_pitch back, so times cos(chain_pitch). (The URDF
     # builds the tool from its parts, 149.1 mm, and TF there reads 1 mm less.)
-    rest, _ = wm.fk((0.0, 0.0, 0.0, 0.0), dims)
-    bent, _ = wm.fk((0.0, 0.0, -1.8850, 0.0), dims)
-    assert bent[-1][1] - rest[-1][1] == pytest.approx(0.296, abs=1e-3)
-
-
-def test_ik_round_trip_recovers_every_configuration(dims):
-    rng = random.Random(2026)
-    for _ in range(200):
-        q = tuple(rng.uniform(-2.0, 2.0) for _ in range(4))
-        pts, phi = wm.fk(q, dims)
-        branches = wm.ik(pts[-1], phi, q[0], dims)
-        assert branches, q
-        for sol in branches:
-            again, _ = wm.fk(sol, dims)
-            assert math.dist(again[-1], pts[-1]) < 1e-9
-        assert any(all(abs(wm.wrap(a - b)) < 1e-6 for a, b in zip(sol, q))
-                   for sol in branches)
-
-
-def test_unreachable_targets_give_no_branch(dims):
-    assert wm.ik((1.0, 0.0), 0.0, 0.0, dims) == []
+    rest = fk((0.0, 0.0, 0.0, 0.0), 'left', dims)[0][-1]
+    bent = fk((0.0, 0.0, -1.8850, 0.0), 'left', dims)[0][-1]
+    lift = 0.226 * (1 - math.cos(1.8850)) * math.cos(dims['chain_pitch'])
+    assert bent[2] - rest[2] == pytest.approx(lift, abs=1e-4)
+    assert bent[2] - rest[2] == pytest.approx(0.294, abs=1e-3)
 
 
 def test_lanes_are_symmetric_and_outboard_of_the_box(dims):
@@ -79,60 +64,56 @@ def test_lanes_are_symmetric_and_outboard_of_the_box(dims):
 
 
 def test_nothing_below_the_hanging_tip_is_reachable(dims):
-    # 2026-12-09: the clavicle points FORWARD and up (sign measured at the
-    # bench: the hanging tip sits 23 mm in front of the disc axis). The
-    # base swings only forward from the hang, which lifts the shoulder, so
-    # the hanging tip (37 mm up) is about as low as the arm gets: the plate
-    # is out of reach, and at 30 mm only the left lane holds a short band.
+    # The hanging tip (40 mm up) is the lowest the arm gets: the plate is out
+    # of reach. The left yaw's stop sits 0.034 rad behind home, so with the
+    # 0.1 rad margin the left arm must swing forward to plan anything; the
+    # right one swings back too and holds a short band around its hang.
     for side in ('left', 'right'):
-        assert runs(10, side, dims) == []
         assert runs(20, side, dims) == []
-    assert runs(30, 'right', dims) == []
-    (a, b), = runs(30, 'left', dims)
-    assert a <= 0 <= b and b - a <= 40
+        assert runs(30, side, dims) == []
+    assert runs(40, 'left', dims) == []
+    (a, b), = runs(40, 'right', dims)
+    assert -30 <= a <= 0 <= b <= 30          # a short band at the hang (x 23)
 
 
-def test_reach_widens_from_the_plate_up_to_fifty_mm(dims):
-    # The left arm, from the lowest height it reaches (see above).
+def test_the_lane_reach_widens_with_height(dims):
     widths = []
-    for z in (30, 40, 50, 60):
+    for z in (50, 60, 80, 100):
         r = runs(z, 'left', dims)
         assert len(r) == 1, z
         widths.append(r[0][1] - r[0][0])
     assert widths == sorted(widths) and len(set(widths)) == 4
 
 
-def test_right_front_reach_collapses_at_110_mm_because_of_its_wrist(dims):
-    # The right wrist pitch may lean only 22 deg forward (+0.4869 rad).
-    assert all(b < 0 for _, b in runs(110, 'right', dims))
-    assert any(b > 0 for _, b in runs(110, 'left', dims))
+def test_each_arm_reaches_across_its_lane_up_to_the_center_line(dims):
+    # The new freedom: at x = 80, z = 80 the left arm covers its lane and
+    # well past it both ways, up to (not over) the center line plus the
+    # 20 mm the planner allows; the right arm mirrors it.
+    left = wm.across_runs(80, 'left', dims, 80, y_step_mm=5, lean_step_deg=5.0)
+    right = wm.across_runs(80, 'right', dims, 80, y_step_mm=5, lean_step_deg=5.0)
+    (la, lb), = left
+    (ra, rb), = right
+    assert la <= 0 and lb >= 150 and la >= -20
+    assert rb >= 0 and ra <= -150 and rb <= 20
 
 
-def test_a_tool_tilt_lengthens_the_lane(dims):
-    strict = runs(60, 'right', dims)
-    tilted = runs(60, 'right', dims, tilt_deg=15.0)
-    assert tilted[0][0] < strict[0][0] and tilted[-1][1] > strict[-1][1]
+def test_the_right_arm_needs_the_tool_lean_on_its_own_lane(dims):
+    # The right wrist bends only 0.40 rad outward: with the tool held along
+    # its plane the right arm folds onto its lane at z = 60 only in a 10 mm
+    # band; leaning up to 30 deg opens it to more than 100 mm.
+    strict = runs(60, 'right', dims, lean_deg=0.0)
+    leaning = runs(60, 'right', dims)
+    assert sum(b - a for a, b in strict) <= 15
+    assert sum(b - a for a, b in leaning) >= 100
 
 
-def test_solve_returns_command_frame_values_inside_the_map(dims):
-    # (0.05, 0.06) was reachable on nominal radians; real radians
-    # (2026-10-26), the rising clavicle (2026-10-27) and its forward sign
-    # (2026-12-09) moved the right arm's level reach up: (0.03, 0.05).
-    q = wm.solve((0.03, 0.05), 0.0, 'right', dims, yaw_step_deg=2.0)
-    assert q is not None
-    for joint, value in zip(wm.JOINTS, q):
-        spec = SERVO_MAP[f'right_arm_{joint}_joint']
-        assert spec.lower + 0.1 <= value <= spec.upper - 0.1, joint
-    pts, phi = wm.fk(q, dims)     # under the +1 hypothesis command == model
-    assert math.dist(pts[-1], (0.03, 0.05)) < 1e-9
-    assert abs(phi) < 1e-9
-    assert wm.solve((0.4, 0.06), 0.0, 'right', dims, yaw_step_deg=2.0) is None
-
-
-def test_flipping_a_sign_mirrors_its_limits():
-    signs = dict(wm.SIGNS, elbow=-1)
-    assert wm.limits('right', signs)['elbow'] == pytest.approx((-0.4771 + 0.1, 1.9404 - 0.1))
-    assert wm.limits('right')['elbow'] == pytest.approx((-1.9404 + 0.1, 0.4771 - 0.1))
+def test_every_mapped_point_solves_and_points_past_it_do_not(dims):
+    (a, b), = runs(60, 'left', dims)
+    y = wm.lane_y('left', dims) * 1000.0
+    assert wm.reachable(a, y, 60, 'left', dims, lean_step_deg=5.0)
+    assert wm.reachable(b, y, 60, 'left', dims, lean_step_deg=5.0)
+    assert not wm.reachable(b + 5, y, 60, 'left', dims, lean_step_deg=5.0)
+    assert not wm.reachable(400, y, 60, 'left', dims, lean_step_deg=5.0)
 
 
 def test_pockets_are_centered_on_the_run_or_refused():
@@ -143,20 +124,21 @@ def test_pockets_are_centered_on_the_run_or_refused():
 
 
 def test_markdown_table_has_one_row_per_deck(dims):
-    rows = wm.reach_table([0, 40], 20, dims, wm.SIGNS, 0.1, **COARSE)
+    rows = wm.reach_table([40, 60], 20, dims, step_mm=10, lean_step_deg=10.0)
     table = wm.markdown_table(rows)
     assert table.count('\n') == 3
     assert '| 40 | 60 |' in table
+    assert 'y at x = 80' in table
 
 
 def test_svg_is_well_formed_with_two_lanes_162_mm_apart(dims):
-    svg = wm.render_svg(dims, {'left': [(-120, 130)], 'right': [(-120, 120)]},
-                        {'left': [-70.0, 0.0, 70.0], 'right': None}, 46, 40)
+    cells = {'left': [(60, 80), (70, 80)], 'right': [(60, -80)]}
+    svg = wm.render_svg(dims, cells, 10, {'left': [-70.0, 0.0, 70.0], 'right': None}, 46, 40)
     root = ET.fromstring(svg)
     ns = {'s': 'http://www.w3.org/2000/svg'}
     lanes = root.findall(".//s:line[@class='lane']", ns)
     assert len(lanes) == 2
     y = {ln.get('id'): float(ln.get('y1')) for ln in lanes}
-    assert y['left_lane_0'] - y['right_lane_0'] == pytest.approx(-162.0, abs=0.2)
+    assert y['left_lane'] - y['right_lane'] == pytest.approx(-162.0, abs=0.2)
+    assert len(root.findall(".//s:rect[@class='reach_left']", ns)) == 2
     assert len(root.findall(".//s:rect[@class='pocket']", ns)) == 3
-    assert root.get('width').endswith('mm')

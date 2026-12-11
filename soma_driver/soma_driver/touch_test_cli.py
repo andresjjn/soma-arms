@@ -1,7 +1,9 @@
-"""Bench CLI for v0.3: step through planar IK points and log error in mm.
+"""Bench CLI for v0.3: step through IK points and log error in mm.
 
     ros2 run soma_driver soma_touch_test --arm left
-    ros2 run soma_driver soma_touch_test --arm left --points -30,30 0,30 30,30
+    ros2 run soma_driver soma_touch_test --arm left --points 60,60 70,90,60
+
+A point is x,z on the arm's lane or x,y,z, in mm (robot frame).
 
 This tool NEVER arms the driver. It checks that /joint_states reads 0.0
 on every joint of the selected arm before moving, steps one point per
@@ -65,7 +67,7 @@ def main() -> None:
     try:
         if options.dab is not None:
             trials = plan_dabs(options.arm, options.dab, options.surface, options.pen,
-                               options.box_near, phi_deg=options.tilt)
+                               options.box_near, phi_deg=options.tilt, y_mm=options.y)
         else:
             trials = plan_trials(options.arm, options.parsed_points, phi_deg=options.tilt)
     except ValueError as exc:
