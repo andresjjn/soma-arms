@@ -135,3 +135,33 @@ def test_depth_refuses_a_reading_only_when_the_corners_fit_both_poses():
     # the corners settled it (0.2 against 2.4 px): spoiled depth does not throw it away
     assert mp.usable(0.2, {'depth_angle_deg': 52.0, 'ambiguous': False}) is None
     assert 'reprojection' in mp.usable(1.4, {'depth_angle_deg': 2.0, 'ambiguous': False})
+
+
+def test_save_rest_takes_the_lane_and_keeps_the_old_two_number_form():
+    assert mp.parse_rest('23,81,40', (90.0, 95.7, 137.0)) == (23.0, 81.0, 40.0)
+    assert mp.parse_rest('23,40', (90.0, 95.7, 137.0)) == (23.0, 95.7, 40.0)
+    with pytest.raises(ValueError):
+        mp.parse_rest('23,81,nan', (0.0, 0.0, 0.0))
+    with pytest.raises(ValueError):
+        mp.parse_rest('1,2,3,4', (0.0, 0.0, 0.0))
+
+
+def test_the_latest_reading_is_replaced_whole_and_read_back(tmp_path):
+    import json
+    path = str(tmp_path / 'cam' / 'latest.json')
+    rec = mp.latest_record(1234.5, 7, (90.0, 81.0, 140.0), _rot_y(0.0), (23.0, 81.0, 40.0), 0.2)
+    mp.write_latest(rec, path)
+    back = json.loads(open(path).read())
+    assert back['time'] == 1234.5 and back['tip_mm'] == [23.0, 81.0, 40.0]
+    mp.write_latest(mp.latest_record(1235.0, 7, (90.0, 81.0, 140.0), _rot_y(0.0), None, 0.2), path)
+    assert json.loads(open(path).read())['tip_mm'] is None
+    assert not (tmp_path / 'cam' / 'latest.json.tmp').exists()
+
+
+def test_the_rest_offset_belongs_to_its_marker(tmp_path):
+    import json
+    p = tmp_path / 'rest.json'
+    assert mp.rest_offset(7, str(p)) == (None, None)
+    p.write_text(json.dumps({'marker_id': 7, 'tip_in_marker_mm': [1.0, 2.0, -103.0], 'time': 't'}))
+    assert mp.rest_offset(7, str(p)) == ((1.0, 2.0, -103.0), 't')
+    assert mp.rest_offset(8, str(p)) == (None, None)

@@ -17,6 +17,7 @@ too little to fold the right arm onto its own lane with a straight tool.
 """
 import argparse
 import csv
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,6 +132,8 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                          f'leaning up to {TOUCH_LEAN_DEG:g} either way when needed)')
     ap.add_argument('--dwell', type=float, default=None,
                     help='override settle wait in seconds (default: auto from ramp)')
+    ap.add_argument('--no-camera', action='store_true',
+                    help='type every measurement, even if the camera watcher is running')
     ap.add_argument('--csv', type=Path, default=None,
                     help='output CSV path (default: calibration/touch_test_<stamp>_<arm>.csv)')
     ap.add_argument('--dab', type=float, nargs='+', default=None, metavar='X',
@@ -145,7 +148,7 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                     help='dab mode: ENTER before every route step, with where the model puts the tip')
     ap.add_argument('--pen', type=float, default=0.0,
                     help='dab mode: mm a pen sticks out past the fingertips (default 0: inked fingertips)')
-    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv',
+    known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv', '--no-camera',
                    '--dab', '--y', '--surface', '--box-near', '--pen', '--step'}
     raw_points: list[str] = []
     filtered: list[str] = []
@@ -386,9 +389,83 @@ def _unwind_home(home: dict[str, float], walked: list[dict[str, float]],
     out('arm back at home.')
 
 
+# ---------------------------------------------------------------- the camera
+#
+# Since 2026-12-10 the column camera measures, not a ruler. On the host,
+# scripts/marker_pose.py --watch keeps its newest usable reading of the
+# card on the gripper in CAMERA_LATEST (atomic replace, epoch seconds),
+# with the fingertip once the card's offset was saved at the hang
+# (--save-rest). jetson_driver.sh mounts /tmp/soma_cam read-only into the
+# driver's container, where this runs. Epoch seconds are the same in the
+# container (UTC) and on the host (UTC-5): only the display differs.
+CAMERA_LATEST = '/tmp/soma_cam/marker_latest.json'
+CAMERA_FRESH_S = 5.0       # a reading older than this: the watcher is not running
+CAMERA_SETTLE_S = 0.5      # only readings this long after the arm arrived
+CAMERA_READINGS = 3        # averaged, once they agree within CAMERA_SPREAD_MM
+CAMERA_SPREAD_MM = 1.5
+CAMERA_TIMEOUT_S = 8.0
+
+
+def read_camera(path: str = CAMERA_LATEST) -> dict | None:
+    """The watcher's newest reading with a fingertip, or None."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        tip = tuple(float(v) for v in d['tip_mm'])
+        t = float(d['time'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if len(tip) != 3 or not all(math.isfinite(v) for v in tip + (t,)):
+        return None
+    return {'time': t, 'tip': tip}
+
+
+def camera_tip(read, sleep, clock, since: float,
+               timeout_s: float = CAMERA_TIMEOUT_S) -> tuple[float, float, float] | None:
+    """The fingertip the camera sees once the arm is still: the mean of
+    CAMERA_READINGS readings taken after `since` + CAMERA_SETTLE_S that
+    agree within CAMERA_SPREAD_MM, or None by the timeout."""
+    seen: list[dict] = []
+    end = clock() + timeout_s
+    while clock() < end:
+        r = read()
+        if r and r['time'] > since + CAMERA_SETTLE_S and (not seen or r['time'] > seen[-1]['time']):
+            seen.append(r)
+            last = seen[-CAMERA_READINGS:]
+            if len(last) == CAMERA_READINGS and max(
+                    math.dist(a['tip'], b['tip']) for a in last for b in last) <= CAMERA_SPREAD_MM:
+                return tuple(sum(x['tip'][i] for x in last) / len(last) for i in range(3))
+        sleep(0.2)
+    return None
+
+
+def camera_is_live(read, clock) -> bool:
+    r = read()
+    return r is not None and clock() - r['time'] < CAMERA_FRESH_S
+
+
+def _result(t: TrialPlan, side: str, rx: float, ry: float | None, rz: float) -> TrialResult:
+    dx = rx - t.x_mm
+    dy = None if ry is None else ry - t.y_mm
+    dz = rz - t.z_mm
+    return TrialResult(trial=t.index, side=side, requested_x_mm=t.x_mm, requested_y_mm=t.y_mm,
+                       requested_z_mm=t.z_mm, phi_deg=t.phi_deg, reached_x_mm=rx,
+                       reached_y_mm=ry, reached_z_mm=rz, dx_mm=dx, dy_mm=dy, dz_mm=dz,
+                       error_mm=math.sqrt(dx * dx + dz * dz + (dy or 0.0) ** 2))
+
+
+def _say_error(r: TrialResult, out) -> None:
+    dy_txt = 'not measured' if r.dy_mm is None else f'{r.dy_mm:+.2f}'
+    out(f'  error: {r.error_mm:.2f} mm (dx={r.dx_mm:+.2f}, dy={dy_txt}, dz={r.dz_mm:+.2f})')
+
+
 def run_trials(trials: list[TrialPlan], side: str, publish, sleep, ask, out,
-               dwell: float | None = None) -> list[TrialResult]:
-    """Step through planned trials, recording measured positions safely."""
+               dwell: float | None = None, camera=None) -> list[TrialResult]:
+    """Step through planned trials, recording measured positions safely.
+
+    camera: None, or a callable returning the fingertip (x, y, z) mm the
+    camera sees now that the arm stands still (or None); with it no
+    measurement is typed unless the camera fails to give one."""
     home = arm_home(side)
     walked: list[dict[str, float]] = [home]
     results: list[TrialResult] = []
@@ -410,6 +487,15 @@ def run_trials(trials: list[TrialPlan], side: str, publish, sleep, ask, out,
                 publish(pose)
                 sleep(wait)
 
+            seen = camera() if camera is not None else None
+            if seen is not None:
+                r = _result(t, side, *seen)
+                results.append(r)
+                out(f'  camera: fingertip at ({seen[0]:+.1f}, {seen[1]:+.1f}, {seen[2]:+.1f}) mm')
+                _say_error(r, out)
+                continue
+            if camera is not None:
+                out('  the camera gave no steady fingertip: type it, or s to skip')
             while True:
                 raw = ask('  measured (x z, or x y z, in mm), s to skip, q to abort: ')
                 parsed = _parse_measurement(raw)
@@ -418,28 +504,9 @@ def run_trials(trials: list[TrialPlan], side: str, publish, sleep, ask, out,
                 if parsed == 'skip':
                     break
                 if parsed is not None:
-                    rx, ry, rz = parsed
-                    dx = rx - t.x_mm
-                    dy = None if ry is None else ry - t.y_mm
-                    dz = rz - t.z_mm
-                    err = math.sqrt(dx * dx + dz * dz + (dy or 0.0) ** 2)
-                    results.append(TrialResult(
-                        trial=t.index,
-                        side=side,
-                        requested_x_mm=t.x_mm,
-                        requested_y_mm=t.y_mm,
-                        requested_z_mm=t.z_mm,
-                        phi_deg=t.phi_deg,
-                        reached_x_mm=rx,
-                        reached_y_mm=ry,
-                        reached_z_mm=rz,
-                        dx_mm=dx,
-                        dy_mm=dy,
-                        dz_mm=dz,
-                        error_mm=err,
-                    ))
-                    dy_txt = 'not measured' if dy is None else f'{dy:+.2f}'
-                    out(f'  error: {err:.2f} mm (dx={dx:+.2f}, dy={dy_txt}, dz={dz:+.2f})')
+                    r = _result(t, side, *parsed)
+                    results.append(r)
+                    _say_error(r, out)
                     break
                 out('  enter two or three finite numbers in mm (e.g. 61.5 59.0, or 61.5 80.0 59.0), s, or q')
     except (EOFError, KeyboardInterrupt):

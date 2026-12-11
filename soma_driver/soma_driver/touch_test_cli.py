@@ -20,10 +20,12 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import JointState
 
+from .kinematics import MODEL
 from .player import fresh_input
 from .sign_check import not_at_zero
-from .touch_test import (UnwindInterrupted, arm_home, parse_cli, plan_dabs, plan_trials,
-                         run_dabs, run_trials, summarize, write_csv)
+from .touch_test import (CAMERA_LATEST, UnwindInterrupted, arm_home, camera_is_live, camera_tip,
+                         parse_cli, plan_dabs, plan_trials, read_camera, run_dabs, run_trials,
+                         summarize, write_csv)
 
 READY_TIMEOUT_S = 5.0
 
@@ -64,6 +66,7 @@ class TouchTestNode(Node):
 
 def main() -> None:
     options = parse_cli(sys.argv[1:])
+    print(f'kinematic model: {MODEL}')
     try:
         if options.dab is not None:
             trials = plan_dabs(options.arm, options.dab, options.surface, options.pen,
@@ -99,9 +102,18 @@ def main() -> None:
                             pen_mm=options.pen)
             print(f'\n{dabs} dab(s) made. Now measure the dots: scripts/dot_locate.py on the host.')
             return
+        camera = None
+        if not options.no_camera:
+            if camera_is_live(read_camera, time.time):
+                print('measuring with the column camera (marker_pose.py --watch): nothing to type')
+                camera = lambda: camera_tip(read_camera, time.sleep, time.time, time.time())  # noqa: E731
+            else:
+                print(f'no fresh fingertip in {CAMERA_LATEST}: start marker_pose.py --watch on the '
+                      'host (with --save-rest done) to measure with the camera; you will type '
+                      'the measurements')
         results = run_trials(
             trials, options.arm, node.publish_pose, time.sleep,
-            fresh_input, print, dwell=options.dwell)
+            fresh_input, print, dwell=options.dwell, camera=camera)
     except UnwindInterrupted:
         print('\ninterrupted twice: the arm is NOT home.')
         sys.exit(130)

@@ -99,7 +99,7 @@ class FakeROS:
         }
 
 
-def run_main(monkeypatch, ros, argv, answers=()):
+def run_main(monkeypatch, ros, argv, answers=(), camera=None):
     for name, module in ros.modules().items():
         monkeypatch.setitem(sys.modules, name, module)
     spec = importlib.util.spec_from_file_location(
@@ -108,8 +108,11 @@ def run_main(monkeypatch, ros, argv, answers=()):
     spec.loader.exec_module(cli)
 
     clock = iter(range(10_000))
+    # time.time is the camera's clock (2026-12-10); it stands still here, so
+    # only a camera that gives fresh readings can end its wait.
     monkeypatch.setattr(cli, 'time', types.SimpleNamespace(
-        sleep=lambda s: None, monotonic=lambda: next(clock) * 0.1))
+        sleep=lambda s: None, monotonic=lambda: next(clock) * 0.1, time=lambda: 0.0))
+    monkeypatch.setattr(cli, 'read_camera', camera or (lambda *a: None))
     handlers = {}
     monkeypatch.setattr(signal, 'signal', lambda sig, h: handlers.update({sig: h}))
     pending = list(answers)
@@ -176,6 +179,21 @@ def test_walks_writes_csv_and_returns_home(monkeypatch, capsys, tmp_path):
     assert rows[0]['requested_x_mm'] == '60.00'
     assert rows[0]['reached_x_mm'] == '61.50'
     assert 'mean error' in capsys.readouterr().out
+
+
+def test_with_the_watcher_running_the_camera_measures(monkeypatch, capsys, tmp_path):
+    ros = FakeROS(state=HOME)
+    csv_path = tmp_path / 'touch.csv'
+    ticks = iter(range(1, 10_000))
+    run_main(monkeypatch, ros, ['--arm', 'left', '--points', '60,60', '--csv', str(csv_path)],
+             answers=[''],
+             camera=lambda *a: {'time': float(next(ticks)), 'tip': (61.5, 81.0, 59.0)})
+    out = capsys.readouterr().out
+    assert 'kinematic model: 2026-12-10' in out           # stale code would not say so
+    assert 'measuring with the column camera' in out
+    rows = list(csv.DictReader(csv_path.open()))
+    assert rows[0]['reached_x_mm'] == '61.50' and rows[0]['reached_y_mm'] == '81.00'
+    assert ros.published[-1] == arm_home('left')
 
 
 def test_real_cli_imports_and_never_arms():

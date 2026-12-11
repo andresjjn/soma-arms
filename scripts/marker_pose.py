@@ -22,7 +22,18 @@ some 7 mm of z, so the size is the one number to get right.
 face, along the tool. The marker's own tilt says which way "down the
 tool" is, so a gripper that leans does not drag the tip estimate with it.
 
-Each reading is appended to /tmp/soma_cam/marker_pose.csv.
+Each reading is appended to /tmp/soma_cam/marker_poses.csv.
+
+The fingertip, camera only (2026-12-10): with the arm hanging, save the
+card's offset once, from where the model anchors the hanging tip (plumb
+x, the lane, the ruler's z), e.g. for the left arm
+
+    python3 scripts/marker_pose.py --marker-id 7 --save-rest 23,81,40
+
+and every later reading carries the fingertip too. The watch also keeps
+its newest usable reading in LATEST (replaced atomically, epoch time),
+which the touch test reads to measure each point by itself: no ruler.
+Save the rest again whenever the card is moved or re-stuck.
 
 The pure helpers sit at module level without numpy or OpenCV imports at
 the top, so the tests import this file anywhere.
@@ -40,6 +51,7 @@ import warnings
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = '/tmp/soma_cam/marker_poses.csv'   # since 2026-12-10: rotation and depth columns
 REST = '/tmp/soma_cam/marker_rest.json'
+LATEST = '/tmp/soma_cam/marker_latest.json'   # read by the touch test (jetson_driver.sh mounts it)
 
 
 # ---------------------------------------------------------------- pure
@@ -102,6 +114,47 @@ def offset_in_marker(r_rest, c_rest, tip_rest):
 def tip_from_offset(r_now, c_now, d):
     """The fingertip at a new pose: c_now + R_now d."""
     return tuple(c_now[i] + sum(r_now[i][j] * d[j] for j in range(3)) for i in range(3))
+
+
+def parse_rest(text, center):
+    """--save-rest 'X,Y,Z' (mm), or the older 'X,Z' with y taken from the
+    card, into the fingertip at rest."""
+    vals = [float(v) for v in text.split(',')]
+    if len(vals) == 2:
+        vals = [vals[0], center[1], vals[1]]
+    if len(vals) != 3 or not all(math.isfinite(v) for v in vals):
+        raise ValueError('--save-rest takes X,Y,Z (or X,Z) in mm, e.g. 23,81,40')
+    return tuple(vals)
+
+
+def latest_record(epoch, marker_id, center, rot, tip, reproj):
+    """What LATEST holds: the newest usable reading, for other processes."""
+    return {'time': epoch, 'id': marker_id, 'center_mm': list(center),
+            'rotvec': list(rotvec(rot)), 'tip_mm': list(tip) if tip else None,
+            'reproj_px': reproj}
+
+
+def write_latest(record, path=None) -> None:
+    """Replace LATEST atomically: a reader never sees half a file."""
+    path = path or LATEST
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(record, f)
+    os.replace(tmp, path)
+
+
+def rest_offset(marker_id, path=None):
+    """The fingertip in the marker frame saved by --save-rest, and when, or
+    (None, None) if there is none for this marker."""
+    try:
+        with open(path or REST) as f:
+            rest = json.load(f)
+    except (OSError, ValueError):
+        return None, None
+    if rest.get('marker_id') != marker_id:
+        return None, None
+    return tuple(rest['tip_in_marker_mm']), rest.get('time')
 
 
 # ---------------------------------------------------------- camera side
@@ -390,8 +443,15 @@ def watch(args, cal, lens, path, open_rig, detect_markers) -> int:
     prev = last = first = first_rot = None
     moved = False
     n = 0
+    d_rest, when = (None, None) if args.above_tip is not None else rest_offset(args.marker_id)
     rig = open_rig()
     print(f'watching marker {args.marker_id}: one line per new still pose, Ctrl-C to stop')
+    if args.above_tip is not None:
+        print(f'  fingertip: {args.above_tip:g} mm down the tool from the card')
+    elif d_rest is not None:
+        print(f'  fingertip: from the rest reference of {when}')
+    else:
+        print('  no fingertip: card only (save the rest at the hang: --save-rest X,Y,Z)')
     try:
         while True:
             try:
@@ -430,10 +490,19 @@ def watch(args, cal, lens, path, open_rig, detect_markers) -> int:
                 print(f'{now}   reading discarded: {why}', flush=True)
                 prev = None
                 continue
+            tip = None
+            if args.above_tip is not None:
+                tip = tip_below(center, normal, args.above_tip, args.tip_back, args.tip_left)
+            elif d_rest is not None:
+                tip = tip_from_offset(rot, center, d_rest)
+            try:
+                write_latest(latest_record(time.time(), args.marker_id, center, rot, tip, reproj))
+            except OSError as exc:
+                note_error('latest', exc)
             if last is not None and math.dist(last, center) > 5.0:
                 moved = True
             if steady_new_pose(prev, center, last, moved):
-                log_row(args.marker_id, center, rot, fwd, left, None, reproj, extra, path)
+                log_row(args.marker_id, center, rot, fwd, left, tip, reproj, extra, path)
                 if first is None:
                     first, first_rot = center, rot
                 d = [a - b for a, b in zip(center, first)]
@@ -442,7 +511,9 @@ def watch(args, cal, lens, path, open_rig, detect_markers) -> int:
                 print(f'{now} POSE {n}: x {center[0]:+.1f}  y {center[1]:+.1f}  z {center[2]:+.1f} mm  '
                       f'(from pose 0: dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f}, '
                       f'turned {ang:.1f} deg about ({axis[0]:+.2f}, {axis[1]:+.2f}, {axis[2]:+.2f}))'
-                      f'  reproj {reproj:.2f} px' + (f', depth {dz:+.0f} mm' if dz is not None else ''),
+                      f'  reproj {reproj:.2f} px' + (f', depth {dz:+.0f} mm' if dz is not None else '')
+                      + (f'\n{now}         fingertip x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm'
+                         if tip else ''),
                       flush=True)
                 last, n, moved = center, n + 1, False
             prev = center
@@ -504,9 +575,9 @@ def main(argv=None) -> int:
                     help='mm from the marker center back toward the robot to the fingers, tool vertical')
     ap.add_argument('--tip-left', type=float, default=0.0,
                     help='mm from the marker center toward +y (robot left) to the fingers, tool vertical')
-    ap.add_argument('--save-rest', default=None, metavar='X,Z',
-                    help='arm hanging, disarmed: the fingertip x (plumb) and z over the plate now; '
-                         'stores the tip in the marker frame for every later reading')
+    ap.add_argument('--save-rest', default=None, metavar='X,Y,Z',
+                    help='arm hanging: the fingertip now, mm (plumb x, the lane, the ruler z; '
+                         'left arm 23,81,40); stores the tip in the marker frame for every later reading')
     ap.add_argument('--seconds', type=float, default=None, help='frames averaged over (default 1, 3 with --save-rest)')
     ap.add_argument('--calibration', default=None, help='default: the newest calibration/deck_*.json')
     ap.add_argument('--watch', action='store_true',
@@ -557,15 +628,15 @@ def main(argv=None) -> int:
         print(f'WARNING, do not trust this reading: {why}')
     tip = None
     if args.save_rest:
-        tx, tz = (float(v) for v in args.save_rest.split(','))
-        d = offset_in_marker(rot, center, (tx, center[1], tz))   # y: the card is over the fingers
+        rest_tip = parse_rest(args.save_rest, center)
+        d = offset_in_marker(rot, center, rest_tip)
         os.makedirs(os.path.dirname(REST), exist_ok=True)
         with open(REST, 'w') as f:
             json.dump({'marker_id': args.marker_id, 'tip_in_marker_mm': d, 'rest_center_mm': center,
-                       'rest_tip_mm': [tx, center[1], tz], 'reproj_px': reproj,
+                       'rest_tip_mm': list(rest_tip), 'reproj_px': reproj,
                        'time': time.strftime('%Y-%m-%d %H:%M:%S')}, f, indent=1)
-        print(f'rest saved: tip at x {tx:+.1f} z {tz:+.1f}; in the marker frame '
-              f'({d[0]:+.1f}, {d[1]:+.1f}, {d[2]:+.1f}) mm -> {REST}')
+        print(f'rest saved: tip at ({rest_tip[0]:+.1f}, {rest_tip[1]:+.1f}, {rest_tip[2]:+.1f}); '
+              f'in the marker frame ({d[0]:+.1f}, {d[1]:+.1f}, {d[2]:+.1f}) mm -> {REST}')
     elif args.above_tip is None and os.path.exists(REST):
         with open(REST) as f:
             rest = json.load(f)
@@ -573,11 +644,11 @@ def main(argv=None) -> int:
             tip = tip_from_offset(rot, center, rest['tip_in_marker_mm'])
             print(f'fingertip (rest reference of {rest["time"]}): '
                   f'x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
-            print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
+            print(f'type into the touch test:  {tip[0]:.1f} {tip[1]:.1f} {tip[2]:.1f}')
     if args.above_tip is not None:
         tip = tip_below(center, normal, args.above_tip, args.tip_back, args.tip_left)
         print(f'fingertip: x {tip[0]:+.1f}  y {tip[1]:+.1f}  z {tip[2]:+.1f} mm')
-        print(f'type into the touch test:  {tip[0]:.1f} {tip[2]:.1f}')
+        print(f'type into the touch test:  {tip[0]:.1f} {tip[1]:.1f} {tip[2]:.1f}')
 
     log_row(args.marker_id, center, rot, fwd, left, tip, reproj, extra, path)
     print(f'logged: {LOG}')

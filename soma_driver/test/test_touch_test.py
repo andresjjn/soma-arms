@@ -191,3 +191,81 @@ def test_write_csv_and_summarize(tmp_path, dims):
     assert 'mean error 2.00 mm' in text
     assert 'max 3.00 mm' in text
     assert 'repeatability max spread: (60, 81, 60) mm: 2.00 mm (2 trials)' in text
+
+
+# ------------------------------------------------- the camera measures (2026-12-10)
+
+class FakeCamera:
+    """The watcher's LATEST file as a sequence of readings, one per poll."""
+
+    def __init__(self, readings, start=1000.0):
+        self.readings = list(readings)
+        self.now = start
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += s
+
+    def read(self):
+        if not self.readings:
+            return None
+        t, tip = self.readings.pop(0)
+        return None if tip is None else {'time': t, 'tip': tip}
+
+
+def test_the_camera_averages_steady_readings_taken_after_the_arm_arrived():
+    from soma_driver.touch_test import camera_tip
+    cam = FakeCamera([(1000.1, (99.0, 9.0, 9.0)),        # before the settle: ignored
+                      (1000.7, (60.0, 81.0, 60.0)),
+                      (1000.7, (60.0, 81.0, 60.0)),      # the same reading again: not counted twice
+                      (1001.2, (61.0, 81.0, 60.0)),
+                      (1001.7, (60.5, 81.5, 60.5))])
+    tip = camera_tip(cam.read, cam.sleep, cam.clock, since=1000.0)
+    assert tip == pytest.approx((60.5, 81.1666, 60.1666), abs=1e-3)
+
+
+def test_a_camera_that_never_settles_gives_nothing_by_the_timeout():
+    from soma_driver.touch_test import CAMERA_TIMEOUT_S, camera_tip
+    swinging = [(1000.6 + 0.2 * i, (60.0 + 5.0 * (i % 2), 81.0, 60.0)) for i in range(100)]
+    cam = FakeCamera(swinging)
+    assert camera_tip(cam.read, cam.sleep, cam.clock, since=1000.0) is None
+    assert cam.now - 1000.0 >= CAMERA_TIMEOUT_S
+    blind = FakeCamera([])
+    assert camera_tip(blind.read, blind.sleep, blind.clock, since=1000.0) is None
+
+
+def test_read_camera_wants_a_fingertip(tmp_path):
+    import json
+    from soma_driver.touch_test import camera_is_live, read_camera
+    p = tmp_path / 'latest.json'
+    assert read_camera(str(p)) is None                                   # no watcher
+    p.write_text(json.dumps({'time': 5.0, 'tip_mm': None}))
+    assert read_camera(str(p)) is None                                   # card only, no rest saved
+    p.write_text('{"time": 5.0, "tip_mm": [1, 2')
+    assert read_camera(str(p)) is None                                   # half a file
+    p.write_text(json.dumps({'time': 5.0, 'tip_mm': [60, 81, float('nan')]}))
+    assert read_camera(str(p)) is None
+    p.write_text(json.dumps({'time': 5.0, 'tip_mm': [60, 81, 60]}))
+    assert read_camera(str(p)) == {'time': 5.0, 'tip': (60.0, 81.0, 60.0)}
+    assert camera_is_live(lambda: read_camera(str(p)), lambda: 7.0)
+    assert not camera_is_live(lambda: read_camera(str(p)), lambda: 60.0)  # a stale file
+
+
+def test_with_the_camera_nothing_is_typed_and_a_blind_camera_falls_back(dims):
+    trials = plan_trials('left', [(60.0, 60.0), (80.0, 60.0)], dims=dims)
+    seen = iter([(61.0, 82.0, 59.0), None])
+    asked, said = [], []
+    answers = iter(['', '', '80.5 81.0 60.5'])
+
+    def ask(prompt):
+        asked.append(prompt)
+        return next(answers)
+
+    results = run_trials(trials, 'left', lambda _: None, lambda _: None, ask, said.append,
+                         dwell=0.1, camera=lambda: next(seen))
+    assert [r.reached_y_mm for r in results] == [82.0, 81.0]
+    assert results[0].error_mm == pytest.approx(math.sqrt(3.0))
+    assert sum('measured' in a for a in asked) == 1                      # only for the blind one
+    assert any('no steady fingertip' in s for s in said)

@@ -51,6 +51,11 @@ import yaml
 from .servo_map import SERVO_MAP
 from .trajectory import JointMotion
 
+# Printed by every tool that plans with this model, so a run on stale code
+# shows (2026-12-10: a failed pull left the planar model planning a real
+# touch test, and nothing on screen said so).
+MODEL = '2026-12-10, J1 tilts a planar 3R chain (axes from the column camera)'
+
 JOINTS = ('yaw', 'shoulder', 'elbow', 'wrist_pitch')
 SIDES = ('left', 'right')
 

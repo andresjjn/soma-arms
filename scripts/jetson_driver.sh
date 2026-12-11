@@ -39,9 +39,16 @@ if docker inspect soma_driver >/dev/null 2>&1; then
   docker rm soma_driver >/dev/null
 fi
 
+# The camera watcher (scripts/marker_pose.py --watch, on the host) keeps its
+# newest fingertip in /tmp/soma_cam; the touch test reads it from inside the
+# container, read-only. Made here first, as this user: if docker made it, it
+# would be root's and the watcher could not write to it.
+mkdir -p /tmp/soma_cam
+
 docker run -d --name soma_driver --network host --ipc host \
   --restart unless-stopped --memory 1g \
   --device /dev/i2c-7:/dev/i2c-7 \
+  -v /tmp/soma_cam:/tmp/soma_cam:ro \
   -v "$repo":/ros2_ws/src/soma-arms -w /ros2_ws soma_driver \
   bash -c "source /opt/ros/humble/setup.bash && cd /ros2_ws && colcon build --symlink-install && source install/setup.bash && ros2 launch soma_driver driver.launch.py allow_real:=$allow" >/dev/null
 

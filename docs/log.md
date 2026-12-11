@@ -1463,3 +1463,32 @@ stripped). The arms do not move in it; the voice has no way to them.
   band instead. Suite: 876 passed, 12 skipped.
 - Next: with Andres arming, the camera reads the card at the touch
   test's first poses (predicted against measured), then the touch test.
+
+## 2026-12-10, a touch test on stale code, and the camera takes the measurement
+
+- Incident (row in `docs/safety.md`): the pull of the model rewrite
+  failed on the Jetson, the driver was still armed, and the touch test
+  that ran was the old planar code. Its plan for (60, 60), yaw -0.53 and
+  elbow +0.49, swung the left arm forward with the forearm outboard. That
+  is what the new model predicts for those joints (tip 111 mm outboard,
+  57 mm high): an unplanned check of the rewrite, in its favor, and a
+  second showing that the old model cannot be used for anything that
+  combines J1 with the chain.
+- Andres, rightly: the touch test still asked for the reached point to
+  be typed, a ruler measurement, after a day spent making the camera the
+  instrument. Now the camera measures:
+  - `marker_pose.py --save-rest 23,81,40` with the arm hanging stores the
+    card's offset from the fingertip the model anchors (plumb x, the
+    lane, the ruler's z); every later reading carries the fingertip.
+  - The watch writes its newest usable reading to
+    `/tmp/soma_cam/marker_latest.json` (atomic replace, epoch time), and
+    logs the fingertip with each still pose.
+  - `jetson_driver.sh` mounts `/tmp/soma_cam` read-only into the
+    driver's container. When the file is fresh, the touch test waits at
+    each point for three readings taken after the arm arrived that agree
+    within 1.5 mm, averages them and records the error. Nothing is typed
+    unless the camera gives no steady reading.
+- The rest anchor means the camera's absolute bias cancels at the hang
+  and every error is measured against the model's own anchors; the
+  camera's relative motions, trusted to about 2 mm on 2026-12-10, carry
+  the rest. Save the rest again whenever the card moves.
