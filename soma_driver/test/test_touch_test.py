@@ -223,12 +223,12 @@ def test_the_camera_averages_steady_readings_taken_after_the_arm_arrived():
                       (1001.2, (61.0, 81.0, 60.0)),
                       (1001.7, (60.5, 81.5, 60.5))])
     tip = camera_tip(cam.read, cam.sleep, cam.clock, since=1000.0)
-    assert tip == pytest.approx((60.5, 81.1666, 60.1666), abs=1e-3)
+    assert tip == pytest.approx((60.5, 81.0, 60.0), abs=1e-3)
 
 
 def test_a_camera_that_never_settles_gives_nothing_by_the_timeout():
     from soma_driver.touch_test import CAMERA_TIMEOUT_S, camera_tip
-    swinging = [(1000.6 + 0.2 * i, (60.0 + 5.0 * (i % 2), 81.0, 60.0)) for i in range(100)]
+    swinging = [(1000.6 + 0.2 * i, (60.0 + 5.0 * (i % 2), 81.0, 60.0)) for i in range(200)]
     cam = FakeCamera(swinging)
     assert camera_tip(cam.read, cam.sleep, cam.clock, since=1000.0) is None
     assert cam.now - 1000.0 >= CAMERA_TIMEOUT_S
@@ -249,7 +249,7 @@ def test_read_camera_wants_a_fingertip(tmp_path):
     assert read_camera(str(p)) is None
     p.write_text(json.dumps({'time': 5.0, 'tip_mm': [60, 81, 60]}))
     assert read_camera(str(p)) == {'time': 5.0, 'tip': (60.0, 81.0, 60.0)}
-    assert camera_is_live(lambda: read_camera(str(p)), lambda: 7.0)
+    assert camera_is_live(lambda: read_camera(str(p)), lambda: 12.0)
     assert not camera_is_live(lambda: read_camera(str(p)), lambda: 60.0)  # a stale file
 
 

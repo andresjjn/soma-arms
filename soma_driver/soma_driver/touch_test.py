@@ -399,11 +399,14 @@ def _unwind_home(home: dict[str, float], walked: list[dict[str, float]],
 # driver's container, where this runs. Epoch seconds are the same in the
 # container (UTC) and on the host (UTC-5): only the display differs.
 CAMERA_LATEST = '/tmp/soma_cam/marker_latest.json'
-CAMERA_FRESH_S = 5.0       # a reading older than this: the watcher is not running
+# The watcher gives one reading every 3 to 4 s on the Jetson (1080p RGB,
+# depth, pose and the depth referee): measured on the first camera touch
+# test, 2026-12-10, where waiting for three readings in 8 s never ended.
+CAMERA_FRESH_S = 10.0      # a reading older than this: the watcher is not running
 CAMERA_SETTLE_S = 0.5      # only readings this long after the arm arrived
-CAMERA_READINGS = 3        # averaged, once they agree within CAMERA_SPREAD_MM
-CAMERA_SPREAD_MM = 1.5
-CAMERA_TIMEOUT_S = 8.0
+CAMERA_READINGS = 2        # averaged, once they agree within CAMERA_SPREAD_MM
+CAMERA_SPREAD_MM = 2.0
+CAMERA_TIMEOUT_S = 20.0
 
 
 def read_camera(path: str = CAMERA_LATEST) -> dict | None:

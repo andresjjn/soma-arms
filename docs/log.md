@@ -1492,3 +1492,41 @@ stripped). The arms do not move in it; the voice has no way to them.
   and every error is measured against the model's own anchors; the
   camera's relative motions, trusted to about 2 mm on 2026-12-10, carry
   the rest. Save the rest again whenever the card moves.
+
+## 2026-12-10, first touch test on the new model, measured by the camera
+
+- Left arm, the three default points on its lane at z 60, routes in
+  small steps, the tool leaning -18 to -14 deg in its plane. The camera
+  read the fingertip from the card (rest anchored at 23, 81, 40). The
+  touch test's own camera wait never ended (see below), so the watcher's
+  fingertip lines were copied into it by hand; nothing was measured with
+  a ruler.
+
+  | requested (mm) | camera fingertip (mm) | dx | dy | dz | error |
+  |---|---|---|---|---|---|
+  | (60, 81, 60) | (61.9, 78.7, 66.7) | +1.9 | -2.3 | +6.7 | 7.3 |
+  | (70, 81, 60) | (70.1, 74.0, 68.7) | +0.1 | -7.0 | +8.7 | 11.2 |
+  | (80, 81, 60) | (81.6, 79.2, 66.3) | +1.6 | -1.8 | +6.3 | 6.7 |
+
+- Repeatability: the first point, reached in three runs, read within
+  1.3 mm each time. Home before and after the run: 2.6 mm apart at the
+  tip, the card turned 1.2 deg (gear play).
+- The structure is right: the old model sent the same arm 100 mm and
+  more off target. The rest is systematic and over the 5 mm budget: the
+  fingertip 6 to 9 mm high, 2 to 7 mm inward, within 2 mm in x.
+- Where it comes from, in two parts. The card center, which needs no
+  lever, sits 4.7 to 5.4 mm higher than the model puts it (x and y
+  within 3.6): the arm itself. The camera also sees the card turned 2.4
+  to 3.4 deg more than the model turns the tool (22.2, 22.1, 20.6 against
+  19.5, 18.7, 18.2), and over the card's 100 mm to the fingertip that is
+  the rest of the tip's error, and its inward y. Whether the tool really
+  leans that much more or the card's rotation reads high is not known
+  yet: the dab on paper, read by `dot_locate.py`, measures the contact
+  itself, with no lever, and decides.
+- The camera's shoulder scales (0.86) make point 1 worse (10 mm, not
+  7.3): not applied, SERVO_MAP unchanged.
+- Fixed: the watcher gives one reading every 3 to 4 s on the Jetson, not
+  every 0.5 s. The touch test waited for three readings within 8 s and
+  never had them; it now takes two that agree within 2 mm, within 20 s.
+- The run's CSV stays on the Jetson:
+  `calibration/touch_test_2026-12-11_0128_left.csv` (container time, UTC).
