@@ -1530,3 +1530,19 @@ stripped). The arms do not move in it; the voice has no way to them.
   never had them; it now takes two that agree within 2 mm, within 20 s.
 - The run's CSV stays on the Jetson:
   `calibration/touch_test_2026-12-11_0128_left.csv` (container time, UTC).
+
+## 2026-12-10, the hand-off written (nothing moved)
+
+- Andres asked for a first pick and place with no vision: he hands the
+  arm a pencil, it lets it go over a cup (80 mm tall). `soma_touch_test
+  --handoff` (`soma_driver/handoff.py`): the arm goes to the take point,
+  110 mm in front on its lane, 100 mm up, and opens; the gripper closes
+  one 0.1 step per ENTER until Andres says it holds (never a full close
+  against the pencil: that stalls the servo as a hard stop would); it
+  carries it to the drop point (140, +-130, 140), forward and outboard
+  with 60 mm over the cup's rim, waits for the cup, opens on ENTER and
+  walks home. Routes and checks are the touch test's. An abort while
+  holding walks back and lets go at the take point.
+- Vision grasp is not next: the camera sees ArUco cards, not pencils,
+  the arm does not reach below 40 mm over the plate, and the 6 to 9 mm
+  height error found today matters for a 7 mm object.

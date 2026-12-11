@@ -148,8 +148,15 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                     help='dab mode: ENTER before every route step, with where the model puts the tip')
     ap.add_argument('--pen', type=float, default=0.0,
                     help='dab mode: mm a pen sticks out past the fingertips (default 0: inked fingertips)')
+    ap.add_argument('--handoff', action='store_true',
+                    help='hand-off: take an object at --take, let it go at --drop (soma_driver.handoff)')
+    ap.add_argument('--take', default=None, metavar='X,Y,Z',
+                    help='hand-off: where the object is handed over, mm (default 110,+-81,100)')
+    ap.add_argument('--drop', default=None, metavar='X,Y,Z',
+                    help='hand-off: where it is let go, mm (default 140,+-130,140)')
     known_flags = {'-h', '--help', '--arm', '--points', '--tilt', '--dwell', '--csv', '--no-camera',
-                   '--dab', '--y', '--surface', '--box-near', '--pen', '--step'}
+                   '--dab', '--y', '--surface', '--box-near', '--pen', '--step',
+                   '--handoff', '--take', '--drop'}
     raw_points: list[str] = []
     filtered: list[str] = []
     i = 0
@@ -182,6 +189,20 @@ def parse_cli(argv: list[str]) -> argparse.Namespace:
                 ap.error(f'--{name.replace("_", "-")} must be finite')
         if args.y is not None and not math.isfinite(args.y):
             ap.error('--y must be finite')
+    if args.handoff and (args.points is not None or args.dab is not None):
+        ap.error('--handoff, --dab and --points are different tests: pick one')
+    for name in ('take', 'drop'):
+        raw = getattr(args, name)
+        if raw is not None:
+            if not args.handoff:
+                ap.error(f'--{name} belongs to --handoff')
+            try:
+                pt = parse_points([raw])[0]
+            except ValueError as exc:
+                ap.error(f'--{name}: {exc}')
+            if len(pt) != 3:
+                ap.error(f'--{name} needs x,y,z in mm')
+            setattr(args, name, pt)
     args.parsed_points = parse_points(args.points)
     return args
 

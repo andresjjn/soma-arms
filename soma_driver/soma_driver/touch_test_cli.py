@@ -20,6 +20,7 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import JointState
 
+from .handoff import plan_handoff, run_handoff
 from .kinematics import MODEL
 from .player import fresh_input
 from .sign_check import not_at_zero
@@ -68,7 +69,9 @@ def main() -> None:
     options = parse_cli(sys.argv[1:])
     print(f'kinematic model: {MODEL}')
     try:
-        if options.dab is not None:
+        if options.handoff:
+            trials = plan_handoff(options.arm, options.take, options.drop)
+        elif options.dab is not None:
             trials = plan_dabs(options.arm, options.dab, options.surface, options.pen,
                                options.box_near, phi_deg=options.tilt, y_mm=options.y)
         else:
@@ -96,6 +99,11 @@ def main() -> None:
             print(f'REFUSED, nothing was commanded: {problem}')
             sys.exit(2)
         walking = True
+        if options.handoff:
+            done = run_handoff(trials, node.publish_pose, time.sleep, fresh_input, print,
+                               dwell=options.dwell)
+            print('\nhanded off and let go: arm back home.' if done else '\nno hand-off made.')
+            return
         if options.dab is not None:
             dabs = run_dabs(trials, options.arm, node.publish_pose, time.sleep,
                             fresh_input, print, dwell=options.dwell, step=options.step,
