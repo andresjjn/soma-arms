@@ -163,6 +163,12 @@ def fit_axis(rots, centers):
             'rms': rms, 'lever': lever}
 
 
+# Two joints meant to be parallel come out a fraction of a degree apart;
+# their "closest points" would then lie meters away along the lines. Below
+# this angle the distance is taken across from the first axis' own point.
+NEAR_PARALLEL_DEG = 5.0
+
+
 def compare_axes(a, b):
     """(angle between the lines, deg 0..90; common perpendicular, mm;
     the closest points on each line)."""
@@ -171,9 +177,10 @@ def compare_axes(a, b):
     u2, p2 = np.array(b['u']), np.array(b['p'])
     ang = math.degrees(math.acos(min(1.0, abs(float(u1 @ u2)))))
     n = np.cross(u1, u2)
-    if float(np.linalg.norm(n)) < 1e-6:        # parallel: distance between the lines
+    if ang < NEAR_PARALLEL_DEG:                # parallel joints: their distance near the arm
         d = p2 - p1
-        return ang, float(np.linalg.norm(d - (d @ u1) * u1)), p1.tolist(), p2.tolist()
+        q2 = p2 - (d @ u1) * u2 / float(u1 @ u2)   # the point of line 2 across from p1
+        return ang, float(np.linalg.norm(q2 - p1)), p1.tolist(), q2.tolist()
     # closest points: p1 + s u1 and p2 + t u2
     m = np.array([[u1 @ u1, -(u1 @ u2)], [u1 @ u2, -(u2 @ u2)]])
     s, t = np.linalg.solve(m, np.array([(p2 - p1) @ u1, (p2 - p1) @ u2]))

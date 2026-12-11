@@ -77,3 +77,12 @@ def test_compare_gives_the_angle_and_the_offset_between_two_joints():
 def test_describe_names_the_nearest_deck_direction():
     assert af.describe([0.0, -1.0, 0.0]).startswith('along -y')
     assert 'along +x' in af.describe([0.99, 0.1, 0.0])
+
+
+def test_nearly_parallel_axes_are_measured_near_the_arm_not_meters_away():
+    upper = {'u': [1.0, 0.0, 0.0], 'p': [100.0, -83.0, 344.0]}
+    tilted = {'u': [0.9999, 0.0, 0.014], 'p': [100.0, -74.0, 256.0]}    # 0.8 deg off
+    ang, dist, q1, q2 = af.compare_axes(upper, tilted)
+    assert ang == pytest.approx(0.8, abs=0.05)
+    assert dist == pytest.approx(math.hypot(9.0, 88.0), abs=0.1)
+    assert abs(q2[0] - 100.0) < 1.0
